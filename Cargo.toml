@@ -1,0 +1,42 @@
+[workspace]
+resolver = "3"
+members = ["crates/strandlings-core", "crates/strandlings-agent", "crates/strandlings-server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+# Strands Rust SDK + Strands Harness, from the local harness-sdk checkout (developer preview, 0.x).
+strands = { path = "../harness-sdk-rust/strands-rs/strands", default-features = false, features = ["bedrock"] }
+strands-harness = { path = "../harness-sdk-rust/harness-rs/strands-harness" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+schemars = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+sha2 = "0.10"
+hmac = "0.12"
+png = "0.17"
+qrcode = { version = "0.14", default-features = false }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "fs", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+async-trait = "0.1"
+axum = { version = "0.8", features = ["macros"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tower-http = { version = "0.6", features = ["fs", "cors", "limit"] }
+rand = "0.9"
+
+# Keep build artifacts small: the AWS SDK dependency tree is large.
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.dev.package."*"]
+debug = 0
+opt-level = 0
+
+[profile.test]
+debug = 0

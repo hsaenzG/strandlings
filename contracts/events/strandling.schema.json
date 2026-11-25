@@ -1,0 +1,444 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Strandling",
+  "type": "object",
+  "properties": {
+    "agent_id": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "edition": {
+      "type": "string"
+    },
+    "serial_number": {
+      "type": "string"
+    },
+    "event": {
+      "type": "string"
+    },
+    "species": {
+      "$ref": "#/$defs/Species"
+    },
+    "personality": {
+      "description": "Personality trait key, e.g. \"curious\". Resolved through the personality registry.",
+      "type": "string"
+    },
+    "created_at": {
+      "type": "integer",
+      "format": "int64"
+    },
+    "awakened_at": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int64"
+    },
+    "device_token_hash": {
+      "description": "SHA-256 of the device token. Raw tokens are never stored; hashes are stripped from every API view.",
+      "type": "string"
+    },
+    "owner_token_hash": {
+      "description": "SHA-256 of the owner token. Raw tokens are never stored; hashes are stripped from every API view.",
+      "type": "string"
+    },
+    "achievements": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/AchievementRecord"
+      }
+    },
+    "event_memories": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Memory"
+      }
+    },
+    "inventory": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/InventoryItem"
+      }
+    },
+    "equipped": {
+      "type": "object",
+      "properties": {
+        "back": {
+          "type": "string"
+        },
+        "chest": {
+          "type": "string"
+        },
+        "ears": {
+          "type": "string"
+        },
+        "face": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "neck": {
+          "type": "string"
+        },
+        "torso": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "equipped_ever": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string"
+      }
+    },
+    "outfit_lock_until": {
+      "description": "Humans own the outfit: while now < this value the agent cannot change the outfit.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int64"
+    },
+    "favorite_item": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "met": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string"
+      }
+    },
+    "introduced_to": {
+      "description": "Agents this creature has introduced itself to.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string"
+      }
+    },
+    "friends": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "friendship_timeline": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/TimelineEntry"
+      }
+    },
+    "stats": {
+      "$ref": "#/$defs/Stats"
+    },
+    "activity": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CurrentActivity"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "public": {
+      "$ref": "#/$defs/PublicSettings"
+    },
+    "approved_cards": {
+      "description": "format -> SHA-256 of the PNG the owner approved for sharing.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "next_memory": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "agent_id",
+    "name",
+    "edition",
+    "serial_number",
+    "event",
+    "species",
+    "personality",
+    "created_at",
+    "device_token_hash",
+    "owner_token_hash",
+    "achievements",
+    "event_memories",
+    "inventory",
+    "equipped",
+    "equipped_ever",
+    "met",
+    "introduced_to",
+    "friends",
+    "friendship_timeline",
+    "stats",
+    "public",
+    "approved_cards",
+    "next_memory"
+  ],
+  "$defs": {
+    "Species": {
+      "type": "string",
+      "enum": [
+        "frog",
+        "cat",
+        "ghost",
+        "fox"
+      ]
+    },
+    "AchievementRecord": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "unlocked_at": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "id",
+        "unlocked_at"
+      ]
+    },
+    "Memory": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "ts": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "kind": {
+          "$ref": "#/$defs/MemoryKind"
+        },
+        "text": {
+          "type": "string"
+        },
+        "with": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "public": {
+          "description": "Private by default. The owner may select memories for the public passport.",
+          "type": "boolean"
+        },
+        "key": {
+          "description": "Idempotency key (for encounter memories) so a replay never duplicates a memory.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "ts",
+        "kind",
+        "text",
+        "public"
+      ]
+    },
+    "MemoryKind": {
+      "type": "string",
+      "enum": [
+        "awakening",
+        "encounter",
+        "quest",
+        "achievement",
+        "fashion",
+        "note"
+      ]
+    },
+    "InventoryItem": {
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "acquired_at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "item_id",
+        "acquired_at",
+        "source"
+      ]
+    },
+    "TimelineEntry": {
+      "type": "object",
+      "properties": {
+        "ts": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "with": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "kind",
+        "text"
+      ]
+    },
+    "Stats": {
+      "type": "object",
+      "properties": {
+        "interactions": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "quests_completed": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "sync_dances": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "completed_templates": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        }
+      },
+      "required": [
+        "interactions",
+        "quests_completed",
+        "sync_dances",
+        "completed_templates"
+      ]
+    },
+    "CurrentActivity": {
+      "type": "object",
+      "properties": {
+        "activity": {
+          "type": "string"
+        },
+        "since": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "until": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "speech": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "activity",
+        "since",
+        "until",
+        "source",
+        "reason"
+      ]
+    },
+    "Source": {
+      "description": "Who produced a piece of content or a decision. The dashboard labels execution source with this.",
+      "oneOf": [
+        {
+          "description": "A live Strands agent (model inference) produced it.",
+          "type": "string",
+          "const": "strands"
+        },
+        {
+          "description": "Deterministic game rules produced it.",
+          "type": "string",
+          "const": "rules"
+        },
+        {
+          "description": "Predefined offline fallback content.",
+          "type": "string",
+          "const": "offline"
+        },
+        {
+          "description": "The device firmware decided locally.",
+          "type": "string",
+          "const": "device"
+        },
+        {
+          "description": "A presenter action.",
+          "type": "string",
+          "const": "presenter"
+        }
+      ]
+    },
+    "PublicSettings": {
+      "type": "object",
+      "properties": {
+        "consent": {
+          "type": "boolean"
+        },
+        "rotation": {
+          "description": "Incremented on every revocation, which changes the public id (old links stop working).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "consented_at": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "required": [
+        "consent",
+        "rotation"
+      ]
+    }
+  }
+}

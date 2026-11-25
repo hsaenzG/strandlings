@@ -1,0 +1,8 @@
+[
+ {"id":"first-encounter","genesis_only":true,"once_per_pair":true,"mechanic":"sequence_relay","steps":4,"ttl_s":300,"accept_bonus":40,"sync_dance":true,
+  "title":"The First Encounter","summary":"Two new Strandlings meet and solve a shared puzzle.","rewards":"reward:quest:first-encounter"},
+ {"id":"cloud-relay","genesis_only":false,"once_per_pair":false,"mechanic":"sequence_relay","steps":6,"ttl_s":300,"accept_bonus":10,"sync_dance":false,
+  "title":"Cloud Relay","summary":"Pass a six-step signal between friends.","rewards":null},
+ {"id":"beat-match","genesis_only":false,"once_per_pair":false,"mechanic":"beat_sync","steps":4,"tolerance_ms":350,"ttl_s":300,"accept_bonus":10,"sync_dance":true,
+  "title":"Beat Match","summary":"Tap together four times to start a synchronized dance.","rewards":null}
+]

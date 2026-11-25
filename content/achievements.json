@@ -1,0 +1,11 @@
+[
+ {"id":"first-awakening","name":"First Awakening","description":"Activate a Strandling","condition":"awakened"},
+ {"id":"hello-world","name":"Hello, World!","description":"Complete the first interaction","condition":"interactions>=1"},
+ {"id":"first-friend","name":"First Friend","description":"Establish a friendship","condition":"friends>=1"},
+ {"id":"agent-fashionista","name":"Agent Fashionista","description":"Equip three different accessories","condition":"equipped_distinct>=3"},
+ {"id":"better-together","name":"Better Together","description":"Complete a collaborative quest","condition":"quests_completed>=1"},
+ {"id":"dance-party","name":"Dance Party","description":"Participate in a synchronized dance","condition":"sync_dances>=1"},
+ {"id":"cloud-explorer","name":"Cloud Explorer","description":"Complete three quests","condition":"quests_completed>=3"},
+ {"id":"social-butterfly","name":"Social Butterfly","description":"Meet five different Strandlings","condition":"met>=5"},
+ {"id":"genesis-builder","name":"Genesis Builder","description":"Complete the Genesis collaborative quest","condition":"quest:first-encounter"}
+]

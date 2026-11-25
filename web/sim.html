@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Strandlings · Badge simulator</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="page">
+  <h1>Badge simulator <small class="note">128×64 monochrome OLED · 4 buttons · 3 RGB LEDs · same API as the physical badge</small></h1>
+  <p class="note"><b>Simulation:</b> these are software badges running the same commands, contracts and local scheduler logic as the firmware. Nothing here is a physical-device result.</p>
+  <div class="row">
+    <input id="token" type="password" placeholder="presenter token" autocomplete="off">
+    <select id="new-personality"></select>
+    <input id="new-id" placeholder="agent id (e.g. byte-001)" maxlength="24">
+    <button id="add" class="primary">Add software badge</button>
+    <button id="bump">Bump first two badges</button>
+    <button id="sound">Sound: off</button>
+    <a href="/dashboard.html" target="_blank"><button>Open dashboard</button></a>
+  </div>
+  <pre id="msg" class="mono small"></pre>
+  <div id="badges" class="badges"></div>
+</div>
+<script type="module" src="/sim.js"></script>
+</body>
+</html>

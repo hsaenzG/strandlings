@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,">
+<title>Strandlings · Owner</title><link rel="stylesheet" href="/style.css"></head>
+<body><div class="page">
+<h1>Owner app <small class="note">wardrobe · passport · share card</small></h1>
+<div class="row"><input id="aid" placeholder="agent id"><input id="otoken" type="password" placeholder="owner token" autocomplete="off"><button id="load" class="primary">Open</button></div>
+<pre id="msg" class="mono small"></pre>
+<div id="app" class="hidden">
+  <div class="passport">
+    <div><canvas id="char" width="192" height="192"></canvas><p class="note" id="lock"></p></div>
+    <div>
+      <section><h3>Wardrobe — your choice always wins over the agent's</h3><div id="inv" class="row"></div></section>
+      <section><h3>Public passport</h3><label class="inline"><input type="checkbox" id="consent"> I consent to a public profile and QR link</label><p id="link" class="note"></p><img id="qr" class="qr" width="140" height="140" alt="QR" hidden></section>
+      <section><h3>Memories to share on the passport</h3><ul id="mem"></ul></section>
+      <section><h3>Share card (preview, approve, then share yourself — nothing is posted automatically)</h3>
+        <div class="row"><button id="pv-square">Preview square 1080×1080</button><button id="pv-story">Preview story 1080×1920</button><button id="approve" disabled>Approve this card</button><a id="dl" download="strandling-card.png"><button disabled id="dlb">Download PNG</button></a></div>
+        <img id="preview" class="card" style="max-width:360px;margin-top:.6rem" alt="">
+      </section>
+    </div>
+  </div>
+</div>
+</div>
+<script type="module" src="/owner.js"></script></body></html>

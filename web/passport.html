@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Strandling passport</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="page">
+  <p class="note">STRANDLINGS · GENESIS EDITION 2026 · event passport</p>
+  <div class="passport">
+    <div><canvas id="char" width="192" height="192"></canvas><p class="note" id="outfit"></p><img id="qr" class="qr" alt="QR code to this passport" width="160" height="160"></div>
+    <div>
+      <h1 id="name"></h1><div class="serial" id="serial"></div><p id="meta" class="note"></p>
+      <section><h3>Achievements</h3><ul id="ach"></ul></section>
+      <section><h3>Exclusive collectibles</h3><ul id="col"></ul></section>
+      <section><h3>Completed quests</h3><ul id="quests"></ul></section>
+      <section><h3>Friends met</h3><ul id="friends"></ul></section>
+      <section><h3>Friendship timeline</h3><ul id="timeline"></ul></section>
+      <section><h3>Selected memories</h3><ul id="memories"></ul></section>
+      <section id="cardbox" class="hidden"><h3>Collectible card</h3><img id="card" class="card" alt="Collectible card"></section>
+    </div>
+  </div>
+  <p class="note">This public passport is shown with the owner's consent. It never contains device credentials, private memories or personal data.</p>
+</div>
+<script type="module" src="/passport.js"></script>
+</body>
+</html>

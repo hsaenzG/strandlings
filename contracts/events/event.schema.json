@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Event",
+  "type": "object",
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "ts": {
+      "type": "integer",
+      "format": "int64"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "agent_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "other": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "source": {
+      "$ref": "#/$defs/Source"
+    },
+    "data": true
+  },
+  "required": [
+    "seq",
+    "ts",
+    "kind",
+    "source",
+    "data"
+  ],
+  "$defs": {
+    "Source": {
+      "description": "Who produced a piece of content or a decision. The dashboard labels execution source with this.",
+      "oneOf": [
+        {
+          "description": "A live Strands agent (model inference) produced it.",
+          "type": "string",
+          "const": "strands"
+        },
+        {
+          "description": "Deterministic game rules produced it.",
+          "type": "string",
+          "const": "rules"
+        },
+        {
+          "description": "Predefined offline fallback content.",
+          "type": "string",
+          "const": "offline"
+        },
+        {
+          "description": "The device firmware decided locally.",
+          "type": "string",
+          "const": "device"
+        },
+        {
+          "description": "A presenter action.",
+          "type": "string",
+          "const": "presenter"
+        }
+      ]
+    }
+  }
+}

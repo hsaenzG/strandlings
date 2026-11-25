@@ -1,0 +1,7 @@
+target/
+data/*.json
+data/*.jsonl
+data/agents/
+node_modules/
+firmware/build/
+.agent/

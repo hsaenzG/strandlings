@@ -1,0 +1,16 @@
+# Requirements: Genesis identity and first awakening
+
+Unique creature identity, serial numbers, and the one-time awakening with a Strands-generated greeting.
+
+EARS notation. Each requirement has measurable acceptance criteria and a traceable test.
+
+| ID | Requirement | Acceptance criteria | Verified by |
+|---|---|---|---|
+| GIA-1 | When a presenter registers a device, the system shall create a creature with agent id, name, species, personality, edition `genesis-2026`, event, a Genesis serial number and a creation timestamp. | Registered record has all fields; `created_at` equals the call time; edition and event constants are set. | serial_numbers_are_unique_and_validated |
+| GIA-2 | The system shall guarantee that no two creatures share a serial number or agent id. | 200 registrations yield 200 distinct serials; supplying `GEN-0001` twice returns Conflict; supplying `GEN-0000`, `GEN-10000`, `gen-0003`, `GEN-3`, `GEN-00a3`, `XYZ-0003` returns Invalid. | many_registrations_never_collide; serial_numbers_are_unique_and_validated |
+| GIA-3 | If a non-presenter attempts to register a device, then the system shall reject the request and record an audit entry. | Unauthorized error; audit entry with ok=false. | registration_requires_presenter_and_is_audited |
+| GIA-4 | The system shall load personalities from data files, and when a profile is added to `data/personalities` the system shall accept it without code changes. | A profile with trait `playful` registers a creature. | builtin_content_is_consistent_and_personalities_are_extensible |
+| GIA-5 | When a creature is activated for the first time, the system shall persist the awakening as its first memory, grant and equip one starter accessory chosen deterministically from its serial, and queue exactly one PLAY_AWAKENING command. | Memory[0].kind = awakening and contains the serial; one starter item equipped; one PLAY_AWAKENING ever. | awakening_happens_once_and_persists_first_memory |
+| GIA-6 | While a creature has already awakened, the system shall not repeat the awakening sequence, except after an authorized presenter reset in demo mode. | Second activation returns first_time=false and changes nothing; reset by a non-presenter fails; reset with demo mode off is denied; reset then activation plays again. | awakening_happens_once...; reset_requires_presenter_and_demo_mode_then_allows_awakening_again |
+| GIA-7 | When the creature awakens, the system shall request a personality-based greeting from Strands, and if the model is unavailable, over budget or returns no usable text, then the system shall use the predefined greeting for the personality. | Live run: greeting source `strands`; failure/blank: source `offline` with the profile text; greeting capped at 84 chars and sanitized. | greeting_comes_from_strands_and_is_cleaned_with_offline_fallback; text_is_sanitized_everywhere_it_enters_the_system; live demo |
+| GIA-8 | The badge awakening shall run the stages egg, movement, cracking, emergence, first expression, greeting, serial number and accessory reveal within 21 s, and shall play only when the NVS flag is clear. | Stage boundaries 0/2/4.2/7.2/9/11/15/17.5/21 s; `fw_should_play_awakening(true, true) == false`. | firmware test_awakening; simulator screenshot |

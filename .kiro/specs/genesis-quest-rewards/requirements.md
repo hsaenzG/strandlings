@@ -1,0 +1,19 @@
+# Requirements: The First Encounter quest, rewards and achievements
+
+Discovery, mutual introduction, independent decisions, a two-device challenge, idempotent rewards, synchronized celebration, nine achievements.
+
+EARS notation. Each requirement has measurable acceptance criteria and a traceable test.
+
+| ID | Requirement | Acceptance criteria | Verified by |
+|---|---|---|---|
+| GQR-1 | When two awakened creatures are reported near each other, the system shall record a discovery once per pair and a memory for each. | First call returns true, second false; both `met` sets updated. | social_butterfly_after_five_distinct_encounters |
+| GQR-2 | When both creatures have introduced themselves, the system shall establish a friendship and append a timeline entry to each. | friends contains the other; timeline length 1 each; First Friend unlocked. | achievements_unlock_from_deterministic_conditions |
+| GQR-3 | The system shall allow a quest only between friends and shall allow `first-encounter` once per pair. | Non-friends: Denied; second first-encounter: Conflict. | quest_requires_friendship_and_independent_acceptance; genesis_quest_completes_... |
+| GQR-4 | The system shall let each participant accept or decline independently, and if either declines then the quest shall end. | Third parties cannot decide for a participant; a repeat decision is Conflict; one decline gives Declined; two creatures decided differently in a live-model test. | both_creatures_decide_independently_and_can_disagree; declining_ends_the_quest_... |
+| GQR-5 | The challenge shall come from a deterministic template, and Strands shall supply only title, description and celebration text (max 40/160/84 chars). | Same quest id gives the same sequence; flavor is truncated; invalid JSON falls back to template text. | quest_flavor_is_parsed_validated_and_capped |
+| GQR-6 | While a sequence relay is active, each badge shall receive only its own steps, a wrong symbol on a creature's own turn shall restart the relay, and an out-of-turn step shall be ignored. | Clues partition the 4 steps by parity; wrong symbol resets next_step to 0; out-of-turn leaves progress unchanged; non-participants cannot read or submit. | wrong_symbols_restart_...; devices_play_their_own_half_... |
+| GQR-7 | When the challenge is completed, the system shall complete the quest exactly once, grant the Genesis Commemorative Badge and Space Explorer Helmet (then the Genesis Crown through Genesis Builder) through an idempotent ledger, and write a unique encounter memory for each creature. | Both own all three; replays and agent re-requests return already_granted; inventory has no duplicates; both memories mention The First Encounter. | genesis_quest_completes_...; rewards_are_idempotent_under_replay_and_agent_requests |
+| GQR-8 | The agent may request a reward, but only the deterministic engine shall grant it. | Request before conditions: denied, nothing granted; no tool named grant/give exists. | agent_reward_requests_are_denied_when_conditions_are_unmet; an_agent_can_request_rewards_but_only_the_engine_grants_them |
+| GQR-9 | When a quest completes, the system shall queue a CELEBRATE command for both participants with the same absolute start time and correlation id. | start_at identical on both; lead 1.5 s. | genesis_quest_completes_...; demo check "celebration starts at the same instant" |
+| GQR-10 | The system shall unlock the nine achievements by the specified deterministic conditions and persist them. | Each condition unlocks at its threshold and not before (Fashionista at 3 distinct items, Social Butterfly at 5 encounters, Cloud Explorer at 3 quests, Dance Party via sync_dance quests). | fashionista_needs_three_...; social_butterfly_...; cloud_explorer_...; beat_sync_... |
+| GQR-11 | If a quest is not completed before its expiry, then the system shall mark it expired and reject further input. | tick after 301 s: Expired; decide rejected. | quests_expire |

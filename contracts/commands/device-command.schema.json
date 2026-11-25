@@ -1,0 +1,315 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DeviceCommand",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "command_id": {
+      "type": "string"
+    },
+    "correlation_id": {
+      "type": "string"
+    },
+    "device_id": {
+      "type": "string"
+    },
+    "seq": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "issued_at": {
+      "type": "integer",
+      "format": "int64"
+    },
+    "expires_at": {
+      "type": "integer",
+      "format": "int64"
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Action"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "command_id",
+    "correlation_id",
+    "device_id",
+    "seq",
+    "issued_at",
+    "expires_at",
+    "actions"
+  ],
+  "$defs": {
+    "Action": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "DISPLAY_EXPRESSION"
+            },
+            "expression": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "expression"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "DISPLAY_MESSAGE"
+            },
+            "text": {
+              "type": "string"
+            },
+            "duration_ms": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "type",
+            "text",
+            "duration_ms"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "SET_LED"
+            },
+            "r": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "g": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "b": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "pattern": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "r",
+            "g",
+            "b",
+            "pattern"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "PLAY_SOUND"
+            },
+            "tone": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "tone"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "EQUIP_ITEM"
+            },
+            "slot": {
+              "$ref": "#/$defs/Slot"
+            },
+            "item_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "slot"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "START_ACTIVITY"
+            },
+            "activity": {
+              "type": "string"
+            },
+            "duration_s": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "start_at": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "prop": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "activity",
+            "duration_s",
+            "start_at"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "PLAY_AWAKENING"
+            },
+            "greeting": {
+              "type": "string"
+            },
+            "serial": {
+              "type": "string"
+            },
+            "starter_item": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "species": {
+              "type": "string"
+            },
+            "expression": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "greeting",
+            "serial",
+            "species",
+            "expression"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "CELEBRATE"
+            },
+            "animation": {
+              "type": "string"
+            },
+            "start_at": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "duration_ms": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "animation",
+            "start_at",
+            "duration_ms",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "SET_POLICY"
+            },
+            "cloud_enabled": {
+              "type": "boolean"
+            },
+            "offline_mode": {
+              "type": "boolean"
+            },
+            "quiet_mode": {
+              "type": "boolean"
+            },
+            "local_min_s": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "local_max_s": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "type",
+            "cloud_enabled",
+            "offline_mode",
+            "quiet_mode",
+            "local_min_s",
+            "local_max_s"
+          ]
+        }
+      ]
+    },
+    "Slot": {
+      "type": "string",
+      "enum": [
+        "head",
+        "face",
+        "ears",
+        "torso",
+        "neck",
+        "chest",
+        "back"
+      ]
+    }
+  }
+}

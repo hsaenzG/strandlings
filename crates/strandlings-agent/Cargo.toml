@@ -1,0 +1,17 @@
+[package]
+name = "strandlings-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+strandlings-core = { path = "../strandlings-core" }
+strands.workspace = true
+strands-harness.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+async-trait.workspace = true
+tracing-subscriber.workspace = true

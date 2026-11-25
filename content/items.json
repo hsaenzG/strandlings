@@ -1,0 +1,20 @@
+{
+  "edition": "genesis-2026",
+  "items": [
+    {"id":"genesis-crown","name":"Genesis Crown","slot":"head","rarity":"legendary","tags":["gold","royal","genesis","creative"],"tradeable":false,"source":"achievement:genesis-builder","presenter_grantable":true,"tint":"#ffd23f","description":"Awarded to creatures that complete the Genesis quest."},
+    {"id":"space-explorer-helmet","name":"Space Explorer Helmet","slot":"head","rarity":"epic","tags":["space","adventure","genesis"],"tradeable":false,"source":"quest:first-encounter","presenter_grantable":true,"tint":"#7fd8ff","description":"Unlocked by The First Encounter."},
+    {"id":"cloud-developer-hoodie","name":"Cloud Developer Hoodie","slot":"torso","rarity":"common","tags":["cloud","dark","dev"],"tradeable":true,"source":"starter","presenter_grantable":true,"tint":"#6c8cff","description":"A cozy hoodie for long build nights."},
+    {"id":"las-vegas-sunglasses","name":"Las Vegas Sunglasses","slot":"face","rarity":"rare","tags":["dark","vegas","creative","cool"],"tradeable":true,"source":"starter","presenter_grantable":true,"tint":"#ff5fa2","description":"Too bright a future to look at without them."},
+    {"id":"neon-headphones","name":"Neon Headphones","slot":"ears","rarity":"rare","tags":["neon","music","creative","subtle"],"tradeable":true,"source":"starter","presenter_grantable":true,"tint":"#3dffb5","description":"For dancing between sessions."},
+    {"id":"agent-builder-backpack","name":"Agent Builder Backpack","slot":"back","rarity":"uncommon","tags":["adventure","dev"],"tradeable":true,"source":"achievement:hello-world","presenter_grantable":true,"tint":"#ff9f43","description":"Carries tools, snacks and one spare prompt."},
+    {"id":"golden-bow-tie","name":"Golden Bow Tie","slot":"neck","rarity":"rare","tags":["gold","formal","subtle"],"tradeable":true,"source":"achievement:first-friend","presenter_grantable":true,"tint":"#ffd23f","description":"For meeting someone for the first time."},
+    {"id":"genesis-commemorative-badge","name":"Genesis Commemorative Badge","slot":"chest","rarity":"legendary","tags":["genesis","subtle","collectible"],"tradeable":false,"source":"quest:first-encounter","presenter_grantable":true,"tint":"#ffffff","description":"Proof that you were there at the beginning."}
+  ],
+  "starter_pool": ["cloud-developer-hoodie","las-vegas-sunglasses","neon-headphones"],
+  "rewards": [
+    {"id":"reward:achievement:hello-world","items":["agent-builder-backpack"],"requires":{"achievement":"hello-world"}},
+    {"id":"reward:achievement:first-friend","items":["golden-bow-tie"],"requires":{"achievement":"first-friend"}},
+    {"id":"reward:achievement:genesis-builder","items":["genesis-crown"],"requires":{"achievement":"genesis-builder"}},
+    {"id":"reward:quest:first-encounter","items":["genesis-commemorative-badge","space-explorer-helmet"],"requires":{"quest_completed":"first-encounter"}}
+  ]
+}

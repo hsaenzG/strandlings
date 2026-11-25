@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DeviceEvent",
+  "description": "Device -> backend event envelope.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "event_id": {
+      "type": "string"
+    },
+    "device_id": {
+      "type": "string"
+    },
+    "event_type": {
+      "$ref": "#/$defs/DeviceEventType"
+    },
+    "timestamp": {
+      "type": "integer",
+      "format": "int64"
+    },
+    "payload": true
+  },
+  "required": [
+    "schema_version",
+    "event_id",
+    "device_id",
+    "event_type",
+    "timestamp",
+    "payload"
+  ],
+  "$defs": {
+    "DeviceEventType": {
+      "type": "string",
+      "enum": [
+        "BUTTON_PRESSED",
+        "HEARTBEAT",
+        "PROXIMITY_SEEN",
+        "ACTIVITY_STARTED",
+        "ACTIVITY_FINISHED",
+        "COMMAND_ACK"
+      ]
+    }
+  }
+}

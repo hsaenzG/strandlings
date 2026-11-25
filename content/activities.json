@@ -1,0 +1,13 @@
+[
+ {"id":"idle","expression":"neutral","fx":null,"min_s":8,"max_s":20,"interruptible":true,"cloud_selectable":false,"item_hint":null},
+ {"id":"walk","expression":"happy","fx":null,"min_s":15,"max_s":40,"interruptible":true,"cloud_selectable":true,"item_hint":null,"motion":"walk"},
+ {"id":"sleep","expression":"sleeping","fx":"zzz","min_s":30,"max_s":90,"interruptible":true,"cloud_selectable":true,"item_hint":null,"prop":"prop-nightcap","motion":"still"},
+ {"id":"dance","expression":"excited","fx":"note","min_s":15,"max_s":40,"interruptible":true,"cloud_selectable":true,"item_hint":"neon-headphones","motion":"bounce"},
+ {"id":"explore","expression":"curious","fx":null,"min_s":20,"max_s":45,"interruptible":true,"cloud_selectable":true,"item_hint":"agent-builder-backpack","motion":"walk"},
+ {"id":"try_on_accessory","expression":"wink","fx":"sparkle","min_s":10,"max_s":25,"interruptible":true,"cloud_selectable":true,"item_hint":null,"motion":"bounce"},
+ {"id":"admire_collectible","expression":"happy","fx":"sparkle","min_s":10,"max_s":25,"interruptible":true,"cloud_selectable":true,"item_hint":"genesis-commemorative-badge","motion":"still"},
+ {"id":"wave_at_nearby","expression":"happy","fx":"wave","min_s":6,"max_s":12,"interruptible":true,"cloud_selectable":true,"item_hint":null,"motion":"bounce"},
+ {"id":"celebrate","expression":"celebrating","fx":"heart","min_s":8,"max_s":20,"interruptible":false,"cloud_selectable":false,"item_hint":null,"motion":"bounce"},
+ {"id":"remember_encounter","expression":"thinking","fx":"heart","min_s":8,"max_s":20,"interruptible":true,"cloud_selectable":true,"item_hint":null,"motion":"still"},
+ {"id":"wait_for_friend","expression":"curious","fx":"exclaim","min_s":10,"max_s":30,"interruptible":true,"cloud_selectable":true,"item_hint":null,"motion":"still"}
+]

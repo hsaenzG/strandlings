@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Strandlings · Genesis Event Mode</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="dash">
+<header class="bar">
+  <div class="brand"><span class="logo">STRANDLINGS</span><span class="edition">GENESIS EDITION 2026</span></div>
+  <div class="counters" id="counters"></div>
+  <div class="tools">
+    <span id="brain" class="chip" title="Decision engine"></span>
+    <span id="conn" class="dot" title="Live stream"></span>
+    <button id="btn-arch" class="ghost" title="Architecture (A)">Architecture</button>
+    <button id="btn-pres" class="ghost" title="Presenter controls (P)">Presenter</button>
+    <button id="btn-fs" class="primary" title="Fullscreen (F)">Fullscreen</button>
+  </div>
+</header>
+
+<main class="grid">
+  <section class="panel creatures"><h2>Activated Strandlings</h2><div id="creatures" class="cards"></div></section>
+  <section class="panel graph"><h2>Friendship graph</h2><canvas id="graph" width="520" height="360"></canvas><div id="quests" class="quests"></div></section>
+  <section class="panel feed"><h2>Live interactions</h2><ul id="feed" class="list"></ul></section>
+  <section class="panel tools-panel"><h2>Agent tool invocations <small>Strands</small></h2><ul id="toolfeed" class="list mono"></ul></section>
+  <section class="panel hw"><h2>Hardware command execution</h2><ul id="hwfeed" class="list mono"></ul></section>
+</main>
+
+<div id="story" class="story hidden"></div>
+<div id="toasts" class="toasts"></div>
+<canvas id="confetti" class="confetti hidden"></canvas>
+<div id="celebration" class="celebration hidden"></div>
+
+<aside id="arch" class="overlay hidden">
+  <h2>How it works</h2>
+  <div id="archbody"></div>
+  <p class="note">Highlighted boxes lit up during the last 5 seconds. Press A to close.</p>
+</aside>
+
+<aside id="presenter" class="drawer hidden">
+  <h2>Presenter controls</h2>
+  <p class="note">Every action is authenticated and written to the audit log.</p>
+  <label>Presenter token <input id="token" type="password" autocomplete="off" placeholder="bearer token"></label>
+  <label>Your name <input id="pname" value="presenter" maxlength="24"></label>
+  <fieldset><legend>Register a Genesis device</legend>
+    <input id="reg-id" placeholder="agent id, e.g. byte-001" maxlength="24">
+    <select id="reg-personality"></select>
+    <input id="reg-serial" placeholder="serial (optional) GEN-0007">
+    <label class="inline"><input id="reg-virtual" type="checkbox" checked> software badge</label>
+    <button id="reg-go">Register</button>
+    <pre id="reg-out" class="mono small"></pre>
+  </fieldset>
+  <fieldset><legend>Creatures</legend>
+    <select id="sel-a"></select><select id="sel-b"></select>
+    <div class="row">
+      <button data-act="activate">Awaken A</button><button data-act="reset">Reset A</button>
+      <button data-act="grant">Grant item to A</button><select id="grant-item"></select>
+      <button data-act="proximity">Simulate proximity A+B</button>
+      <button data-act="quest">First Encounter A+B</button>
+      <button data-act="ambient">Ask A for an activity</button>
+    </div>
+  </fieldset>
+  <fieldset><legend>Autonomy</legend>
+    <label class="inline"><input id="cfg-cloud" type="checkbox"> cloud (Strands) decisions</label>
+    <label class="inline"><input id="cfg-offline" type="checkbox"> offline demo mode</label>
+    <label class="inline"><input id="cfg-quiet" type="checkbox"> quiet mode</label>
+    <label>Frequency <select id="cfg-freq"><option>low</option><option selected>normal</option><option>high</option></select></label>
+    <label>Cloud decision every (s) <input id="cfg-interval" type="number" min="30" max="3600" value="240"></label>
+    <label>Max inferences / device / hour <input id="cfg-cap" type="number" min="0" max="120" value="12"></label>
+    <button id="cfg-go">Apply</button>
+  </fieldset>
+  <fieldset><legend>Scenario</legend><button id="demo-go" class="primary">Run the 15-step Genesis demo</button><small>Uses two software badges and resets them first.</small></fieldset>
+  <fieldset><legend>Audit log</legend><button id="audit-go">Refresh</button><ul id="audit" class="list mono small"></ul></fieldset>
+  <pre id="msg" class="mono small"></pre>
+</aside>
+<script type="module" src="/dashboard.js"></script>
+</body>
+</html>
