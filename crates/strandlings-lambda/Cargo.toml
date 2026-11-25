@@ -1,0 +1,52 @@
+[package]
+name = "strandlings-lambda"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AWS Lambda entrypoints (api, agent, tick, stream) and the DynamoDB store for the serverless deployment"
+
+[lib]
+name = "strandlings_lambda"
+
+[[bin]]
+name = "strandlings-api"
+path = "src/bin/api.rs"
+
+[[bin]]
+name = "strandlings-agent"
+path = "src/bin/agent.rs"
+
+[[bin]]
+name = "strandlings-tick"
+path = "src/bin/tick.rs"
+
+[[bin]]
+name = "strandlings-stream"
+path = "src/bin/stream.rs"
+
+[dependencies]
+strandlings-core = { path = "../strandlings-core" }
+strandlings-agent = { path = "../strandlings-agent" }
+strandlings-server = { path = "../strandlings-server" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+sha2.workspace = true
+lambda_http = "1"
+lambda_runtime = "1"
+aws_lambda_events = { version = "1", default-features = false, features = ["sqs", "dynamodb"] }
+aws-config = { version = "1", default-features = false, features = ["behavior-version-latest", "default-https-client", "rt-tokio"] }
+aws-sdk-dynamodb = { version = "1", default-features = false, features = ["behavior-version-latest", "default-https-client", "rt-tokio"] }
+aws-sdk-sqs = { version = "1", default-features = false, features = ["behavior-version-latest", "default-https-client", "rt-tokio"] }
+aws-sdk-ssm = { version = "1", default-features = false, features = ["behavior-version-latest", "default-https-client", "rt-tokio"] }
+aws-credential-types = "1"
+aws-sigv4 = "1"
+aws-smithy-runtime-api = "1"
+http = "1"
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }

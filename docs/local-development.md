@@ -60,5 +60,7 @@ docs/, .kiro/       documentation, steering, specs
 | Agent tools and brain (scripted `MockModel`) | 16 | `cargo test -p strandlings-agent` |
 | HTTP API (router-level) | 11 | `cargo test -p strandlings-server` |
 | Firmware core (C, ASan + UBSan) | 6 groups, 4 golden frames | `make -C firmware test` |
-| Serverless infrastructure (CDK, no AWS calls) | 24 | `make infra-test` |
+| Serverless runtime (4 Lambdas + store, in-memory DynamoDB twin) | 22 | `cargo test -p strandlings-lambda` |
+| Serverless infrastructure (CDK, no AWS calls) | 29 | `make infra-test` |
+| End to end over HTTP (local server or AWS) | 39 checks | `python3 tools/remote-demo.py --api <url> --token <t>` |
 | Live | the demo and `live_probe` | need AWS credentials; **not part of CI** |

@@ -61,7 +61,9 @@ pub fn build_state(cfg: Config, clock: Arc<dyn strandlings_agent::Clock>) -> (Ar
         primary_brain: primary,
         offline: OfflineBrain,
         tx,
-        seen_device_events: Mutex::new(VecDeque::new()),
+        dedup: Arc::new(state::MemDedup::default()),
+        turns: None,
+        cloud: false,
         next_due: Mutex::new(HashMap::new()),
         failed_auth: Mutex::new(VecDeque::new()),
     });

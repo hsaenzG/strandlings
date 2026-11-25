@@ -1,3 +1,4 @@
+import { apiUrl } from '/lib/api.js';
 import { loadAll, compose, draw, drawSprite, text, textWidth, getCatalog } from '/lib/sprites.js';
 import { pose, awakeningStage, eggSprite, AWAKENING_MS } from '/lib/anim.js';
 
@@ -46,7 +47,7 @@ class Badge {
   log(s) { const d = el('div', null, `${new Date().toLocaleTimeString([], { hour12: false })} ${s}`); this.logEl.prepend(d); while (this.logEl.children.length > 40) this.logEl.lastChild.remove(); }
   h(extra = {}) { return { 'x-device-token': this.token, 'content-type': 'application/json', ...extra }; }
   async api(path, method = 'GET', body) {
-    const r = await fetch(`/api/device/${this.id}${path}`, { method, headers: this.h(), body: body ? JSON.stringify(body) : undefined });
+    const r = await fetch(apiUrl(`/api/device/${this.id}${path}`), { method, headers: this.h(), body: body ? JSON.stringify(body) : undefined });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || r.status);
     return j;
@@ -278,7 +279,7 @@ async function init() {
   $('new-personality').replaceChildren(...getCatalog().personalities.map((p) => { const o = el('option', null, `${p.name} · ${p.personality} ${p.species}`); o.value = p.personality; return o; }));
   $('sound').onclick = () => { soundOn = !soundOn; $('sound').textContent = 'Sound: ' + (soundOn ? 'on' : 'off'); beep('hello'); };
   $('add').onclick = async () => {
-    const r = await fetch('/api/admin/devices', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tok() }, body: JSON.stringify({ agent_id: $('new-id').value, personality: $('new-personality').value, virtual: false }) });
+    const r = await fetch(apiUrl('/api/admin/devices'), { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tok() }, body: JSON.stringify({ agent_id: $('new-id').value, personality: $('new-personality').value, virtual: false }) });
     const j = await r.json(); $('msg').textContent = r.ok ? `registered ${j.agent_id} ${j.serial_number}` : JSON.stringify(j);
     if (r.ok) { const list = stored(); list.push({ agent_id: j.agent_id, device_token: j.device_token }); localStorage.setItem('sim-badges', JSON.stringify(list)); addBadge(list[list.length - 1]); }
   };

@@ -43,6 +43,8 @@ export interface StrandlingsProps extends StackProps {
   cloudDecisionsEnabled?: boolean;
   alertEmail?: string;
   monthlyBudgetUsd?: number;
+  /** Greeting and quest language: en, ja or es. */
+  locale?: string;
 }
 
 const FUNCTIONS = ['strandlings-api', 'strandlings-agent', 'strandlings-tick', 'strandlings-stream'] as const;
@@ -95,6 +97,9 @@ export class StrandlingsStack extends Stack {
     //   aws ssm put-parameter --name /strandlings/<stage>/presenter-token-sha256 --type SecureString --value <sha256 hex>
     const presenterParamName = `/strandlings/${stage}/presenter-token-sha256`;
     const presenterParam = ssm.StringParameter.fromSecureStringParameterAttributes(this, 'PresenterParam', { parameterName: presenterParamName });
+    // HMAC key for public passport ids, also created out of band (random 32 bytes).
+    const publicSecretName = `/strandlings/${stage}/public-secret`;
+    const publicSecretParam = ssm.StringParameter.fromSecureStringParameterAttributes(this, 'PublicSecretParam', { parameterName: publicSecretName });
 
     // ---------------------------------------------------------------- queue that bounds model turns
     const agentDlq = new sqs.Queue(this, 'AgentDlq', {
@@ -141,7 +146,23 @@ export class StrandlingsStack extends Stack {
     this.eventsApi.addChannelNamespace('dashboard');
 
     // ---------------------------------------------------------------- static web app: Amplify Hosting (not S3 + CloudFront)
-    const web = new amplify.CfnApp(this, 'Web', { name: name('web'), platform: 'WEB' });
+    // /p/<id> is the public passport: one static page that reads the id from the URL.
+    // Same security headers the local server sends. Scripts only from the app itself; data only from the API and AppSync.
+    const csp = `default-src 'self'; img-src 'self' data: blob: https://*.execute-api.${this.region}.amazonaws.com; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://*.execute-api.${this.region}.amazonaws.com https://*.amazonaws.com wss://*.amazonaws.com; frame-ancestors 'none'`;
+    const customHeaders = [
+      'customHeaders:',
+      "  - pattern: '**'",
+      '    headers:',
+      `      - key: Content-Security-Policy`,
+      `        value: "${csp}"`,
+      '      - key: X-Content-Type-Options',
+      '        value: nosniff',
+      '      - key: X-Frame-Options',
+      '        value: DENY',
+      '      - key: Referrer-Policy',
+      '        value: no-referrer',
+    ].join('\n');
+    const web = new amplify.CfnApp(this, 'Web', { name: name('web'), platform: 'WEB', customHeaders, customRules: [{ source: '/p/<*>', target: '/passport.html', status: '200' }] });
     new amplify.CfnBranch(this, 'WebMain', { appId: web.attrAppId, branchName: 'main', stage: stage === 'prod' ? 'PRODUCTION' : 'DEVELOPMENT', enableAutoBuild: false });
     const webOrigin = `https://main.${web.attrDefaultDomain}`;
 
@@ -183,17 +204,19 @@ export class StrandlingsStack extends Stack {
         },
       });
 
+    const common = { STRANDLINGS_DEMO_MODE: stage === 'prod' ? '0' : '1', DISPLAY_LOCALE: props.locale ?? 'en', BRAIN: 'strands' };
+    // Under API Gateway's 30 s limit: up to three short model calls (story, two decisions) fit in 28 s.
     const apiFn = makeFn('strandlings-api', {
-      memory: 512, timeout: 15, description: 'HTTP API: device, owner, presenter and public routes; card and QR rendering',
-      env: { PRESENTER_TOKEN_HASH_PARAM: presenterParamName, AGENT_QUEUE_URL: agentQueue.queueUrl },
+      memory: 1024, timeout: 28, description: 'HTTP API: device, owner, presenter and public routes; card and QR rendering',
+      env: { ...common, PRESENTER_TOKEN_HASH_PARAM: presenterParamName, PUBLIC_SECRET_PARAM: publicSecretName, AGENT_QUEUE_URL: agentQueue.queueUrl, PUBLIC_BASE_URL: webOrigin, MODEL_TIMEOUT_S: '8' },
     });
     const agentFn = makeFn('strandlings-agent', {
       memory: 1024, timeout: 60, description: 'One Strands Harness turn for one creature (Amazon Bedrock). Invoked only through the SQS queue',
-      env: { HARNESS_SESSIONS: 'off' },
+      env: { ...common, HARNESS_SESSIONS: 'off', MODEL_TIMEOUT_S: '25' },
     });
     const tickFn = makeFn('strandlings-tick', {
       memory: 256, timeout: 30, description: 'Every minute: find creatures whose next cloud decision is due and enqueue one turn each',
-      env: { AGENT_QUEUE_URL: agentQueue.queueUrl },
+      env: { ...common, AGENT_QUEUE_URL: agentQueue.queueUrl },
     });
     const streamFn = makeFn('strandlings-stream', {
       memory: 256, timeout: 30, description: 'DynamoDB Streams to AppSync Events: publishes public-safe dashboard events',
@@ -203,6 +226,7 @@ export class StrandlingsStack extends Stack {
     // Least privilege, function by function.
     this.table.grantReadWriteData(apiFn);
     presenterParam.grantRead(apiFn);
+    publicSecretParam.grantRead(apiFn);
     agentQueue.grantSendMessages(apiFn);
     this.table.grantReadWriteData(agentFn);
     // Bedrock: the inference profile in this account plus the foundation models it routes to.
@@ -214,7 +238,7 @@ export class StrandlingsStack extends Stack {
         `arn:${this.partition}:bedrock:*::foundation-model/${baseModel}`,
       ],
     }));
-    this.table.grantReadData(tickFn);
+    this.table.grantReadWriteData(tickFn); // reads the config and claims due creatures with a conditional update
     agentQueue.grantSendMessages(tickFn);
     this.eventsApi.grantPublish(streamFn);
     this.eventsApi.grantConnect(streamFn);
@@ -229,7 +253,7 @@ export class StrandlingsStack extends Stack {
       retryAttempts: 3,
       reportBatchItemFailures: true,
       onFailure: new sources.SqsDlq(streamDlq),
-      filters: [lambda.FilterCriteria.filter({ dynamodb: { Keys: { pk: { S: [{ prefix: 'EVENT#' }] } } } })],
+      filters: [lambda.FilterCriteria.filter({ eventName: ['INSERT'], dynamodb: { Keys: { pk: { S: [{ prefix: 'EVENT#' }] } } } })],
     }));
 
     // ---------------------------------------------------------------- the minute tick (EventBridge Scheduler, no servers)
@@ -252,6 +276,7 @@ export class StrandlingsStack extends Stack {
         allowOrigins: [webOrigin],
         allowMethods: [apigw.CorsHttpMethod.ANY],
         allowHeaders: ['authorization', 'content-type', 'x-device-token', 'x-owner-token', 'x-presenter-name'],
+        exposeHeaders: ['x-card-sha256'],
         maxAge: Duration.hours(1),
       },
     });
@@ -312,6 +337,7 @@ export class StrandlingsStack extends Stack {
     new CfnOutput(this, 'EventsSubscribeApiKey', { value: this.eventsApi.apiKeys['dashboard-subscribe']?.attrApiKey ?? '', description: 'Subscribe-only key for the read-only dashboard. Publishing needs IAM.' });
     new CfnOutput(this, 'WebAppId', { value: web.attrAppId, description: 'Amplify Hosting app: aws amplify create-deployment / start-deployment' });
     new CfnOutput(this, 'WebUrl', { value: webOrigin });
+    new CfnOutput(this, 'PublicSecretParameter', { value: publicSecretName, description: 'Create this SecureString (random 32 bytes) before the first request' });
     new CfnOutput(this, 'PresenterTokenParameter', { value: presenterParamName, description: 'Create this SecureString (sha256 of the presenter token) before the first request' });
   }
 }

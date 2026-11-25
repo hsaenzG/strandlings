@@ -22,4 +22,5 @@ new StrandlingsStack(app, `Strandlings-${stage}`, {
   cloudDecisionsEnabled: app.node.tryGetContext('cloudDecisions') === undefined ? undefined : String(app.node.tryGetContext('cloudDecisions')) === 'true',
   alertEmail: app.node.tryGetContext('alertEmail'),
   monthlyBudgetUsd: num('monthlyBudgetUsd'),
+  locale: app.node.tryGetContext('locale'),
 });

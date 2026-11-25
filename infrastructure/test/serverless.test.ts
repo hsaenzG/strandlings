@@ -10,7 +10,8 @@ const synth = (stage: Stage = 'demo', extra: Record<string, unknown> = {}) => {
   const stack = new StrandlingsStack(app, 'T', {
     stage,
     env: { account: '123456789012', region: 'us-east-2' },
-    rustBuildDir: path.resolve(import.meta.dirname, '../../target/lambda'),
+    // Hermetic: never pick up a real build from target/lambda.
+    rustBuildDir: path.resolve(import.meta.dirname, 'no-such-build-dir'),
     stubLambdas: true,
     alertEmail: 'ops@example.com',
     monthlyBudgetUsd: 25,
@@ -156,6 +157,39 @@ describe('the AWS deployment is serverless only', () => {
   it('alarms on errors, dead letters and API 5xx, and publishes a dashboard', () => {
     expect(resourcesOf(template, 'AWS::CloudWatch::Alarm').length).toBeGreaterThanOrEqual(7);
     template.resourceCountIs('AWS::CloudWatch::Dashboard', 1);
+  });
+
+  it('keeps the API Lambda under the API Gateway limit and gives the badge routes enough memory', () => {
+    const api = resourcesOf(template, 'AWS::Lambda::Function').find((f) => f.Properties.FunctionName === 'strandlings-demo-api')!;
+    expect(api.Properties.Timeout).toBeLessThan(30);
+    expect(api.Properties.MemorySize).toBe(1024);
+    expect(api.Properties.Environment.Variables.MODEL_TIMEOUT_S).toBe('8');
+  });
+
+  it('serves the public passport page for /p/<id> from Amplify and exposes the card hash header through CORS', () => {
+    template.hasResourceProperties('AWS::Amplify::App', { CustomRules: [{ Source: '/p/<*>', Target: '/passport.html', Status: '200' }] });
+    template.hasResourceProperties('AWS::ApiGatewayV2::Api', { CorsConfiguration: Match.objectLike({ ExposeHeaders: ['x-card-sha256'] }) });
+  });
+
+  it('sends the same security headers from Amplify as the local server: scripts only from the app itself', () => {
+    const app = resourcesOf(template, 'AWS::Amplify::App')[0];
+    const headers = String(app.Properties.CustomHeaders);
+    expect(headers).toContain("script-src 'self'");
+    expect(headers).toContain("frame-ancestors 'none'");
+    expect(headers).toContain('X-Content-Type-Options');
+  });
+
+  it('forwards only inserted EVENT# rows from the stream', () => {
+    const maps = resourcesOf(template, 'AWS::Lambda::EventSourceMapping').filter((m) => m.Properties.FilterCriteria);
+    expect(JSON.stringify(maps[0].Properties.FilterCriteria)).toContain('INSERT');
+    expect(JSON.stringify(maps[0].Properties.FilterCriteria)).toContain('EVENT#');
+  });
+
+  it('lets only the API function read the two SSM parameters', () => {
+    const withSsm = resourcesOf(template, 'AWS::IAM::Policy').filter((p) => JSON.stringify(p.Properties.PolicyDocument).includes('ssm:GetParameter'));
+    expect(withSsm).toHaveLength(1);
+    expect(JSON.stringify(withSsm[0].Properties.Roles)).toContain('api');
+    expect(JSON.stringify(withSsm[0].Properties.PolicyDocument)).toContain('public-secret');
   });
 
   it('creates a spend notification (not a limit) only when asked', () => {

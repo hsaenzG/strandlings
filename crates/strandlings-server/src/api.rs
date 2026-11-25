@@ -197,6 +197,7 @@ async fn catalog(State(st): St) -> Json<Value> {
 }
 
 async fn stream(State(st): St) -> Sse<impl tokio_stream::Stream<Item = Result<SseEvent, Infallible>>> {
+    // On AWS the dashboard subscribes to AppSync Events instead (no long-lived connection in Lambda).
     let rx = st.tx.subscribe();
     let s = BroadcastStream::new(rx).filter_map(|r| r.ok()).map(|ev| Ok(SseEvent::default().event("event").json_data(&ev).unwrap_or_default()));
     Sse::new(s).keep_alive(KeepAlive::default())
@@ -319,15 +320,8 @@ async fn device_event(State(st): St, Path(id): Path<String>, h: HeaderMap, Json(
     if ev.event_id.is_empty() || ev.event_id.len() > 64 {
         return Err(err(StatusCode::BAD_REQUEST, "event_id must be 1-64 chars"));
     }
-    {
-        let mut seen = st.seen_device_events.lock().unwrap_or_else(|p| p.into_inner());
-        if seen.iter().any(|s| *s == ev.event_id) {
-            return Ok(Json(json!({"duplicate": true})));
-        }
-        seen.push_back(ev.event_id.clone());
-        while seen.len() > 2048 {
-            seen.pop_front();
-        }
+    if !st.dedup.first_seen(&id, &ev.event_id).await {
+        return Ok(Json(json!({"duplicate": true})));
     }
     let now = st.game.now();
     let out = match ev.event_type {
@@ -339,13 +333,22 @@ async fn device_event(State(st): St, Path(id): Path<String>, h: HeaderMap, Json(
             let other = ev.payload.get("other_id").and_then(Value::as_str).ok_or_else(|| err(StatusCode::BAD_REQUEST, "payload.other_id required"))?.to_string();
             let first = st.game.lock().proximity(&actor, &id, &other, now)?;
             if first {
-                let st2 = st.clone();
                 let (a, b) = (id.clone(), other);
-                tokio::spawn(async move {
+                if let Some(sink) = &st.turns {
+                    // Lambda: the introductions run as queued agent turns, never in a frozen background task.
                     for (x, y) in [(a.clone(), b.clone()), (b, a)] {
-                        st2.brain().introduce(&st2.game, &x, &y, &st2.config.locale).await;
+                        if let Err(e) = sink.enqueue(crate::state::TurnOp::Introduce { from: x, to: y }).await {
+                            tracing::error!("enqueue introduce failed: {e}");
+                        }
                     }
-                });
+                } else {
+                    let st2 = st.clone();
+                    tokio::spawn(async move {
+                        for (x, y) in [(a.clone(), b.clone()), (b, a)] {
+                            st2.brain().introduce(&st2.game, &x, &y, &st2.config.locale).await;
+                        }
+                    });
+                }
             }
             json!({"first_encounter": first})
         }
@@ -681,6 +684,9 @@ async fn admin_demo_mode(State(st): St, h: HeaderMap, Json(o): Json<OnOff>) -> A
 
 async fn admin_demo_run(State(st): St, h: HeaderMap) -> ApiResult {
     let actor = presenter(&st, &h)?;
+    if st.cloud {
+        return Err(err(StatusCode::NOT_IMPLEMENTED, "the in-process demo runs on the single-host server; against AWS use tools/remote-demo.py"));
+    }
     let now = st.game.now();
     st.game.lock().audit(now, &actor, "run_demo_scenario", None, true, "");
     let st2 = st.clone();

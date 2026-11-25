@@ -1,3 +1,4 @@
+import { apiUrl, eventsConfig } from '/lib/api.js';
 import { loadAll, compose, draw, getCatalog } from '/lib/sprites.js';
 import { pose } from '/lib/anim.js';
 
@@ -15,31 +16,54 @@ let refreshTimer = null;
 // ---------------------------------------------------------------- data
 
 async function refresh() {
-  const r = await fetch('/api/state');
+  const r = await fetch(apiUrl('/api/state'));
   state = await r.json();
   offset = state.now - Date.now();
   renderCounters();
   renderCreatures();
   renderQuests();
   $('brain').textContent = state.brain === 'strands' ? 'Strands · Bedrock' : 'Offline rules';
-  if (!lastSeq) {
-    state.events.forEach((e) => addEvent(e, true));
-    lastSeq = state.last_seq;
-  }
+  const fresh = state.events.filter((e) => e.seq > lastSeq);
+  const quiet = lastSeq === 0;
+  fresh.forEach((e) => { addEvent(e, quiet); lastSeq = Math.max(lastSeq, e.seq); });
+  if (quiet) lastSeq = Math.max(lastSeq, state.last_seq || 0);
 }
 const scheduleRefresh = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 150); };
 
+function onEvent(ev) {
+  if (ev.seq <= lastSeq) return;
+  lastSeq = ev.seq;
+  addEvent(ev, false);
+  scheduleRefresh();
+}
+
 function connect() {
-  const es = new EventSource('/api/stream');
+  const cfg = eventsConfig();
+  if (cfg) return connectAppSync(cfg);
+  const es = new EventSource(apiUrl('/api/stream'));
   es.onopen = () => $('conn').classList.add('on');
   es.onerror = () => $('conn').classList.remove('on');
-  es.addEventListener('event', (m) => {
-    const ev = JSON.parse(m.data);
-    if (ev.seq <= lastSeq) return;
-    lastSeq = ev.seq;
-    addEvent(ev, false);
-    scheduleRefresh();
-  });
+  es.addEventListener('event', (m) => onEvent(JSON.parse(m.data)));
+}
+
+// AppSync Events over WebSocket (protocol: connection_init, connection_ack, subscribe, data). Reconnects forever.
+function connectAppSync(cfg) {
+  const auth = { 'x-api-key': cfg.apiKey, host: cfg.httpDns };
+  const header = btoa(JSON.stringify(auth)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const ws = new WebSocket(`wss://${cfg.realtimeDns}/event/realtime`, ['aws-appsync-event-ws', `header-${header}`]);
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'connection_init' }));
+  ws.onmessage = (m) => {
+    const msg = JSON.parse(m.data);
+    if (msg.type === 'connection_ack') {
+      ws.send(JSON.stringify({ type: 'subscribe', id: crypto.randomUUID(), channel: cfg.channel || '/dashboard/events', authorization: auth }));
+    } else if (msg.type === 'subscribe_success') {
+      $('conn').classList.add('on');
+    } else if (msg.type === 'data') {
+      const raw = msg.event ?? (msg.events && msg.events[0]);
+      try { onEvent(typeof raw === 'string' ? JSON.parse(raw) : raw); } catch { /* ignore malformed */ }
+    }
+  };
+  ws.onclose = ws.onerror = () => { $('conn').classList.remove('on'); setTimeout(() => connectAppSync(cfg), 3000); };
 }
 
 // ---------------------------------------------------------------- rendering
@@ -250,7 +274,7 @@ setInterval(() => { for (const [id, t] of lit) if (t < Date.now()) { const n = $
 
 const tok = () => sessionStorage.getItem('presenter-token') || '';
 async function admin(path, method = 'POST', body) {
-  const r = await fetch('/api/admin' + path, { method, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tok(), 'x-presenter-name': $('pname').value || 'presenter' }, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch(apiUrl('/api/admin' + path), { method, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tok(), 'x-presenter-name': $('pname').value || 'presenter' }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   $('msg').textContent = `${method} ${path} → ${r.status}\n${JSON.stringify(j, null, 1).slice(0, 700)}`;
   return { ok: r.ok, status: r.status, body: j };
@@ -298,5 +322,5 @@ buildArch();
 await refresh();
 wirePresenter();
 connect();
-setInterval(refresh, 4000);
+setInterval(refresh, eventsConfig() ? 3000 : 4000);
 animate();

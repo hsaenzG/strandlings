@@ -6,11 +6,11 @@ Two deployments exist, and they are different on purpose:
 |---|---|---|
 | Purpose | Rehearsal, stage laptop, development | The shared event deployment |
 | Process model | One long-lived Rust server with in-memory state | Four short-lived Rust Lambdas, state in DynamoDB |
-| Status | **Built and tested** | **Infrastructure as code built and tested (synth + 24 tests). Not deployed. The Rust code is not yet ported to it** (see "What is left") |
+| Status | **Built and tested** | **Built and tested locally** (CDK: 29 tests; Rust Lambdas: 22 tests against an in-memory DynamoDB twin; 4 arm64 binaries compiled). **Not deployed yet**: it needs a valid AWS session. Nothing has run on real DynamoDB, API Gateway or AppSync |
 
 ## AWS: serverless only (ADR 0009)
 
-Rule: no server, container host, cluster, VPC or always-on endpoint. Every resource is managed, scales to zero cost when idle, and is deleted with one command. The rule is **enforced in code**: `infrastructure/lib/serverless-guard.ts` is a CDK Aspect that fails `cdk synth` for any resource type outside an allowlist, for custom resources, and for Lambdas that are not Rust on arm64, are VPC-attached, use reserved concurrency, or run longer than 60 s or with more than 1 GB. 24 tests (`infrastructure/test/serverless.test.ts`) assert it, including that adding a VPC or an S3 bucket breaks the build.
+Rule: no server, container host, cluster, VPC or always-on endpoint. Every resource is managed, scales to zero cost when idle, and is deleted with one command. The rule is **enforced in code**: `infrastructure/lib/serverless-guard.ts` is a CDK Aspect that fails `cdk synth` for any resource type outside an allowlist, for custom resources, and for Lambdas that are not Rust on arm64, are VPC-attached, use reserved concurrency, or run longer than 60 s or with more than 1 GB. 29 tests (`infrastructure/test/serverless.test.ts`) assert it, including that adding a VPC or an S3 bucket breaks the build.
 
 ```mermaid
 flowchart LR
@@ -85,48 +85,46 @@ Least-privilege IAM per function: only the agent function can call Bedrock, and 
 
 A request loads the creatures it touches, runs the **same pure engine** in memory, and commits the changes in one `TransactWriteItems` (a quest completion is about 16 items; the limit is 100) with version conditions. On a conflict it reloads and reruns (3 attempts). This keeps `strandlings-core` unchanged: it has no I/O, so serverless only adds a storage adapter.
 
-## What is left before this can be deployed (honest list)
+## What was built for the port, and what is still unproven
 
-| # | Work | Why it is needed |
+| # | Work | State |
 |---|---|---|
-| 1 | A `Store` port in `strandlings-server` with a DynamoDB adapter (load scope, commit with conditions, atomic inference counters) | Today the engine lives in one process's memory; Lambdas are stateless |
-| 2 | `strandlings-lambda` crates (`api`, `agent`, `tick`, `stream`) using `lambda_http`/`lambda_runtime`, built with `cargo lambda build --release --arm64` | The CDK expects `target/lambda/<function>/bootstrap`; `cdk deploy` refuses placeholders |
-| 3 | Agent Lambda: build the harness agent per invocation with `session(false)` (the filesystem is ephemeral; context comes from the engine) and measure cold start | Harness sessions default to `./.agent` |
-| 4 | Replace the in-process SSE pump with the DynamoDB stream → AppSync Events path; the dashboard subscribes over WebSocket | No long-lived connections in Lambda |
-| 5 | Replace snapshot persistence and in-memory dedup and counters with the table items above | |
-| 6 | Integration tests against DynamoDB (DynamoDB Local or a throwaway stack) and a live smoke test | The template is validated; behavior is not yet |
-| 7 | Phase 2: IoT Core MQTT/TLS with per-device certificates for push commands (removes polling and the ~1 s celebration skew) | Optional; HTTP polling is serverless too |
+| 1 | `Store` over a small `Kv` port: loads only the entities a request touches, commits the differences in one conditional transaction (versions, `attribute_not_exists` for serials and the reward ledger), atomic sequence blocks and inference counters | **Built.** Tested against `MemKv`, an in-memory twin with the same condition semantics |
+| 2 | `strandlings-lambda`: `api` (the unchanged axum router per request), `agent` (SQS turns), `tick` (EventBridge), `stream` (DynamoDB Streams to AppSync with SigV4) | **Built and compiled for arm64** (`cargo lambda build --release --arm64`) |
+| 3 | The agent builds its harness agent per turn with sessions off | Built; **cold start not measured** |
+| 4 | Dashboard over AppSync Events WebSocket, with polling as a fallback | Built; **never connected to the real service** |
+| 5 | Cross-instance behavior: concurrent registrations get distinct serials, replays grant nothing twice, stale writers are rejected and retried, events and audit numbers never collide, duplicate device events are detected, the tick queues each creature once and obeys the kill switch, public links die with consent | **Tested in simulation** (22 tests) |
+| 6 | `tools/remote-demo.py`: the whole Genesis scenario over HTTP only, with two badges playing their own halves | Built; **passes 39 checks against the local server**, not yet against AWS |
+| 7 | `tools/deploy-aws.sh` and `tools/destroy-aws.sh` | Written; **not yet run** |
+| 8 | A real DynamoDB, API Gateway, AppSync and Amplify run, plus a live smoke test | **Pending: needs an `aws login` session** |
+| 9 | IoT Core MQTT with per-device certificates (removes polling and the ~1 s celebration skew) | Phase 2 |
 
-None of this exists yet. The infrastructure does not make the current server serverless: it fixes the target and makes it impossible to drift into a server-based design.
+Known differences on AWS, by design: the in-process demo runner and SSE do not exist (use `tools/remote-demo.py` and AppSync); software "virtual" badges are not driven by the server (use the browser simulator or the remote demo); the inference cap is a per-hour fixed window shared through DynamoDB counters and can overshoot by at most the concurrent turns (5); quest and exchange lists are loaded whole per request (fine at event scale).
 
 ## Verify the infrastructure (no AWS calls, no cost)
 
 ```bash
 cd infrastructure
 npm install
-npm test                    # 24 tests: allowlist, Rust/arm64/no-VPC Lambdas, IAM, throttling, teardown...
+npm test                    # 29 tests: allowlist, Rust/arm64/no-VPC Lambdas, IAM, throttling, teardown...
 npm run synth               # cdk synth with placeholder Lambdas -> cdk.out/Strandlings-demo.template.json
 ```
 
 `aws cloudformation validate-template` accepted the synthesized template (structure only; it creates nothing).
 
-## Deploy (needs your approval; creates billable resources)
+## Deploy (approved; creates billable, pay-per-use resources)
 
 ```bash
-# 1. build the Rust Lambdas (after the port above)
-cargo lambda build --release --arm64 --output-dir target/lambda
-# 2. the presenter token hash, created by you, never committed
-aws ssm put-parameter --name /strandlings/demo/presenter-token-sha256 --type SecureString \
-  --value "$(printf %s "$STRANDLINGS_PRESENTER_TOKEN" | shasum -a 256 | cut -d' ' -f1)"
-# 3. deploy (stage dev|demo|prod; alerts and budget are optional)
-cd infrastructure && npx cdk deploy -c stage=demo -c cloudDecisions=true -c alertEmail=you@example.com -c monthlyBudgetUsd=25
-# 4. publish the web app to Amplify Hosting (manual deployment)
-aws amplify create-deployment --app-id <WebAppId> --branch-name main     # then PUT the zip and start-deployment
+aws login --profile free-tier-Strands          # the session must be valid
+AWS_PROFILE=free-tier-Strands tools/deploy-aws.sh
+python3 tools/remote-demo.py --api <ApiUrl> --token "$(cat ~/.strandlings/demo.token)"
 ```
 
-Region and account come from your AWS CLI configuration. The demo account in use has these constraints, already respected: Lambda concurrency limit 10 (so no reserved concurrency), public Function URLs blocked (so HTTP API), `us-east-2` with Nova inference profiles.
+`tools/deploy-aws.sh` checks the credentials, keeps the presenter token in `~/.strandlings/<stage>.token` (outside the repo), creates the two SSM SecureStrings once, builds the Rust Lambdas for arm64, bootstraps CDK if the account needs it (creates the shared `CDKToolkit` stack: an asset bucket and roles), runs `cdk deploy`, writes the web `config.js` from the stack outputs and publishes the web app to Amplify Hosting with the manual-deployment API. Optional: `ALERT_EMAIL`, `MONTHLY_BUDGET_USD`, `STAGE=dev|demo|prod`, `LOCALE=en|ja|es`.
 
-**Teardown:** `npx cdk destroy -c stage=demo` removes everything outside `prod` (tables and queues are `DESTROY`; `prod` retains the table). Amplify is deleted by the stack; delete the SSM parameter you created yourself (`aws ssm delete-parameter`).
+Region and account come from your AWS CLI configuration (`us-east-2` if none). The account constraints already respected: Lambda concurrency limit 10 (no reserved concurrency), public Function URLs blocked (HTTP API instead), Nova inference profiles in `us-east-2`.
+
+**Teardown:** `tools/destroy-aws.sh` (runs `cdk destroy` and deletes the two SSM parameters). Everything outside `prod` is `DESTROY`; `prod` retains the table. The shared `CDKToolkit` bootstrap stack is left in place.
 
 ## Local / single host (today)
 

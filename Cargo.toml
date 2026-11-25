@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/strandlings-core", "crates/strandlings-agent", "crates/strandlings-server"]
+members = ["crates/strandlings-core", "crates/strandlings-agent", "crates/strandlings-server", "crates/strandlings-lambda"]
 
 [workspace.package]
 version = "0.1.0"
@@ -40,3 +40,9 @@ opt-level = 0
 
 [profile.test]
 debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"

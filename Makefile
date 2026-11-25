@@ -1,5 +1,5 @@
 # Strandlings. Run `make test` first.
-.PHONY: test demo demo-live serve assets probe clean infra-test infra-synth
+.PHONY: test demo demo-live serve assets probe clean infra-test infra-synth lambdas deploy
 
 test:
 	cargo test --workspace
@@ -32,3 +32,10 @@ infra-test:
 
 infra-synth:
 	cd infrastructure && npm install --silent && npm run synth
+
+lambdas:
+	cargo lambda build --release --arm64 -p strandlings-lambda
+
+# Needs a valid session: aws login --profile free-tier-Strands
+deploy:
+	AWS_PROFILE=$${AWS_PROFILE:-free-tier-Strands} tools/deploy-aws.sh

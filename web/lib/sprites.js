@@ -1,3 +1,4 @@
+import { apiUrl } from '/lib/api.js';
 // Layered sprite engine for the browser (dashboard, simulator, passport).
 // Mirrors crates/strandlings-core/src/render.rs `compose` so every surface draws the same layers.
 // The art is 1-bit (what the SSD1306 OLED can show); color mode only tints it.
@@ -11,7 +12,7 @@ export async function loadAll() {
   const [a, f, c] = await Promise.all([
     fetch('/assets/sprites.json').then((r) => r.json()),
     fetch('/assets/font5x7.json').then((r) => r.json()),
-    fetch('/api/catalog').then((r) => r.json()),
+    fetch(apiUrl('/api/catalog')).then((r) => r.json()),
   ]);
   assets = a;
   font = f;

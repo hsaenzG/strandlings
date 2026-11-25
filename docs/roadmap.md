@@ -22,7 +22,7 @@ Last verified by execution: see the test commands in `docs/local-development.md`
 | Layered sprite engine (Rust, JS, C) | P0 | Done, parity tested | golden frames |
 | Simulator | P0 | Done | `/sim.html` |
 | **Physical connectivity, expressions on hardware** | P0 | **Not done: needs approval to connect and flash** | |
-| **AWS deployment** | P0 per master prompt | **Serverless-only infrastructure as code is built and tested (CDK, 24 tests, `cdk synth`, CloudFormation template validation). Not deployed, and the Rust code is not yet ported to Lambda + DynamoDB** (list in `docs/deployment.md`). Deploying needs your approval | `infrastructure/`, ADR 0009 |
+| **AWS deployment** | P0 per master prompt | **Serverless-only infrastructure (CDK, 29 tests) and the Rust port to Lambda + DynamoDB (22 tests against an in-memory DynamoDB twin, 4 arm64 binaries) are built. Deployment approved, waiting for a valid AWS session; nothing has run on real AWS yet** (`docs/deployment.md`) | `infrastructure/`, ADR 0009 |
 | Passport, QR, cards | P1 | Done | HTTP tests |
 | Fashion preferences, exchanges | P1 | Done | engine tests |
 | BLE discovery | P1 | Not done | |
@@ -48,7 +48,7 @@ Last verified by execution: see the test commands in `docs/local-development.md`
 
 1. **You approve a physical test:** connect a badge, confirm the display and GPIOs, flash the reference app, measure frame rate and polling latency.
 2. Trim the Strands system prompt and per-turn tool set (about 15 K → about 2 K input tokens per turn).
-3. Port to the serverless target: `Store` port + DynamoDB adapter, four Lambda entrypoints, stream-to-AppSync dashboard, integration tests, then deploy with your approval. IoT Core MQTT as phase 2.
+3. Run `tools/deploy-aws.sh`, then `tools/remote-demo.py` against the deployment; fix what real DynamoDB/API Gateway/AppSync reveal; measure the agent Lambda cold start. IoT Core MQTT as phase 2.
 4. BLE or ESP-NOW proximity beacons.
 5. Kana bitmap font for the OLED.
 6. Workshop (EN/ES) and articles.
@@ -58,5 +58,5 @@ Last verified by execution: see the test commands in `docs/local-development.md`
 - `strands` and `strands-harness` are 0.x developer-preview crates consumed by path.
 - Nova Lite sometimes narrates instead of calling a tool; the verification step catches it, but the turn is then rules.
 - Harness prompt overhead dominates token cost.
-- The current server is a single process with an in-memory engine and is **not** the AWS artifact; the serverless port is open work.
+- The single-process server is for the stage laptop; the AWS artifact is `strandlings-lambda`, which has only been exercised against an in-memory DynamoDB twin.
 - No per-IP rate limiting and no TLS in that process (API Gateway provides both on AWS).

@@ -1,3 +1,4 @@
+import { apiUrl } from '/lib/api.js';
 import { loadAll, compose, draw, getCatalog } from '/lib/sprites.js';
 import { pose } from '/lib/anim.js';
 const $ = (id) => document.getElementById(id);
@@ -5,13 +6,13 @@ const el = (t, c, x) => { const e = document.createElement(t); if (c) e.classNam
 await loadAll();
 let me = null, fmt = null, hash = null;
 const h = () => ({ 'x-owner-token': $('otoken').value, 'content-type': 'application/json' });
-const api = async (path, method = 'GET', body) => { const r = await fetch(`/api/owner/${$('aid').value}${path}`, { method, headers: h(), body: body ? JSON.stringify(body) : undefined }); if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || r.status); } return r; };
+const api = async (path, method = 'GET', body) => { const r = await fetch(apiUrl(`/api/owner/${$('aid').value}${path}`), { method, headers: h(), body: body ? JSON.stringify(body) : undefined }); if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || r.status); } return r; };
 async function load() {
   try { me = await (await api('/passport')).json(); } catch (e) { $('msg').textContent = e.message; return; }
   $('msg').textContent = ''; $('app').classList.remove('hidden'); sessionStorage.setItem('owner', JSON.stringify([$('aid').value, $('otoken').value]));
   $('consent').checked = me.public_consent;
   $('link').textContent = me.public_consent ? me.public_link : 'Not public';
-  if (me.public_consent) { $('qr').src = `/api/public/${me.public_id}/qr.png`; $('qr').hidden = false; } else $('qr').hidden = true;
+  if (me.public_consent) { $('qr').src = apiUrl(`/api/public/${me.public_id}/qr.png`); $('qr').hidden = false; } else $('qr').hidden = true;
   $('lock').textContent = me.outfit_lock_until > Date.now() ? 'Your outfit choice is locked in; the agent will not change it for a while.' : '';
   $('inv').replaceChildren(...me.inventory.map((i) => { const it = getCatalog().itemById[i.item_id]; const b = el('button', me.equipped[it.slot] === it.id ? 'primary' : '', it.name); b.onclick = async () => { await api('/equip', 'POST', { item_id: it.id }); load(); }; return b; }));
   $('mem').replaceChildren(...me.event_memories.map((m) => { const li = el('li'); const c = el('input'); c.type = 'checkbox'; c.checked = m.public; c.onchange = async () => { await api(`/memory/${m.id}/public`, 'POST', { public: c.checked }); }; li.append(c, el('span', null, ' ' + m.text)); return li; }));

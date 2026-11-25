@@ -10,7 +10,8 @@
 | `web/` | Genesis Event Mode dashboard, 128×64 OLED badge simulator, owner app, public passport | Built, checked in a browser |
 | `firmware/core` | Portable C compositor, scheduler, awakening timeline | Built, host tests match the Rust renderer byte for byte |
 | `firmware/main` | ESP-IDF glue for the HackGDL badge | **Reference only. Not compiled, not flashed** |
-| `infrastructure/` | **Serverless-only** CDK app (Lambda Rust/arm64, API Gateway HTTP API, DynamoDB, SQS, EventBridge Scheduler, AppSync Events, Amplify Hosting). A guard fails synth on anything else | Built, 24 tests, synthesizes. **Not deployed**; the Rust port to Lambda is open work |
+| `crates/strandlings-lambda` | The same engine and API as 4 Lambdas (api, agent, tick, stream) with a DynamoDB `Store` (conditional transactions) | Built, 22 tests against an in-memory DynamoDB twin, compiled for arm64 |
+| `infrastructure/` | **Serverless-only** CDK app (Lambda Rust/arm64, API Gateway HTTP API, DynamoDB, SQS, EventBridge Scheduler, AppSync Events, Amplify Hosting). A guard fails synth on anything else | Built, 29 tests, synthesizes. **Deploy approved, not yet run** (needs an AWS session) |
 
 Hardware target: the [Electronic Cats HackGDL badge](https://electroniccats.com/store/badge-hackgdl/) (ESP32-S3, 128×64 monochrome SSD1306 OLED, 4 buttons, 3 NeoPixels, buzzer, BLE, Wi-Fi). See [docs/hardware.md](docs/hardware.md) for what is verified and what is not.
 

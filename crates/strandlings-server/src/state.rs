@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
@@ -27,6 +28,45 @@ pub struct Config {
     pub pace_ms: u64,
 }
 
+/// Duplicate detection for device events. In-memory for the single-host server, DynamoDB conditional writes on Lambda.
+#[async_trait]
+pub trait EventDedup: Send + Sync {
+    /// True the first time `(agent, event_id)` is seen.
+    async fn first_seen(&self, agent: &str, event_id: &str) -> bool;
+}
+
+#[derive(Default)]
+pub struct MemDedup(Mutex<VecDeque<String>>);
+
+#[async_trait]
+impl EventDedup for MemDedup {
+    async fn first_seen(&self, agent: &str, event_id: &str) -> bool {
+        let key = format!("{agent}/{event_id}");
+        let mut seen = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if seen.iter().any(|s| *s == key) {
+            return false;
+        }
+        seen.push_back(key);
+        while seen.len() > 2048 {
+            seen.pop_front();
+        }
+        true
+    }
+}
+
+/// Work that must not run inside a request (a Lambda freezes once it responds): handed to a queue instead of `tokio::spawn`.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum TurnOp {
+    Introduce { from: String, to: String },
+    Ambient { agent: String },
+}
+
+#[async_trait]
+pub trait TurnSink: Send + Sync {
+    async fn enqueue(&self, op: TurnOp) -> Result<(), String>;
+}
+
 pub struct AppState {
     pub game: Game,
     pub config: Config,
@@ -34,7 +74,11 @@ pub struct AppState {
     pub offline: OfflineBrain,
     pub presenter_hash: String,
     pub tx: broadcast::Sender<Event>,
-    pub seen_device_events: Mutex<VecDeque<String>>,
+    pub dedup: Arc<dyn EventDedup>,
+    /// Present on Lambda: background turns go to SQS instead of `tokio::spawn`.
+    pub turns: Option<Arc<dyn TurnSink>>,
+    /// True on AWS: no SSE, no long-running demo task, no in-process scheduler.
+    pub cloud: bool,
     pub next_due: Mutex<HashMap<String, (i64, i64)>>,
     pub failed_auth: Mutex<VecDeque<i64>>,
 }
