@@ -1,5 +1,5 @@
 # Strandlings. Run `make test` first.
-.PHONY: test demo demo-live serve assets probe clean
+.PHONY: test demo demo-live serve assets probe clean infra-test infra-synth
 
 test:
 	cargo test --workspace
@@ -26,3 +26,9 @@ probe:
 clean:
 	cargo clean
 	$(MAKE) -C firmware clean
+
+infra-test:
+	cd infrastructure && npm install --silent && npm test
+
+infra-synth:
+	cd infrastructure && npm install --silent && npm run synth

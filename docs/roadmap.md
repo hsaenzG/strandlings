@@ -22,7 +22,7 @@ Last verified by execution: see the test commands in `docs/local-development.md`
 | Layered sprite engine (Rust, JS, C) | P0 | Done, parity tested | golden frames |
 | Simulator | P0 | Done | `/sim.html` |
 | **Physical connectivity, expressions on hardware** | P0 | **Not done: needs approval to connect and flash** | |
-| **AWS deployment (IoT Core, DynamoDB, CDK)** | P0 per master prompt | **Not done: needs approval for billable resources.** Documented target | `docs/deployment.md` |
+| **AWS deployment** | P0 per master prompt | **Serverless-only infrastructure as code is built and tested (CDK, 24 tests, `cdk synth`, CloudFormation template validation). Not deployed, and the Rust code is not yet ported to Lambda + DynamoDB** (list in `docs/deployment.md`). Deploying needs your approval | `infrastructure/`, ADR 0009 |
 | Passport, QR, cards | P1 | Done | HTTP tests |
 | Fashion preferences, exchanges | P1 | Done | engine tests |
 | BLE discovery | P1 | Not done | |
@@ -38,7 +38,7 @@ Last verified by execution: see the test commands in `docs/local-development.md`
 | Python, Strands Python SDK | **Rust**, Strands Rust SDK + `strands-harness` | Requested for this session (the harness is the subject of the talk) |
 | Four personalities with species Byte/frog, Kernel/cat, Null/ghost, Nova/fox | Same | |
 | ESP-IDF C firmware only | Portable C core (tested) + ESP-IDF skeleton | Hardware not connected |
-| Lambda + DynamoDB + IoT Core MVP | Single Rust server + JSON snapshot | No billable resources without approval; same contracts |
+| Lambda + DynamoDB + IoT Core MVP | Serverless CDK app written and tested; local single-process server for the stage laptop; IoT Core moved to phase 2 | No billable resources without approval; HTTP API polling is serverless too |
 | React/Vite dashboard | Plain ES modules, no build step | Zero dependencies, nothing to break on stage |
 | MQTT transport | HTTP polling with MQTT-shaped contracts | Same reason |
 | ~40 separate documents | Consolidated (autonomy, game mechanics, firmware/protocol) | Avoid duplicate specs; ADR 0006 |
@@ -48,7 +48,7 @@ Last verified by execution: see the test commands in `docs/local-development.md`
 
 1. **You approve a physical test:** connect a badge, confirm the display and GPIOs, flash the reference app, measure frame rate and polling latency.
 2. Trim the Strands system prompt and per-turn tool set (about 15 K → about 2 K input tokens per turn).
-3. DynamoDB store and an IoT Core transport; CDK stacks; TLS everywhere.
+3. Port to the serverless target: `Store` port + DynamoDB adapter, four Lambda entrypoints, stream-to-AppSync dashboard, integration tests, then deploy with your approval. IoT Core MQTT as phase 2.
 4. BLE or ESP-NOW proximity beacons.
 5. Kana bitmap font for the OLED.
 6. Workshop (EN/ES) and articles.
@@ -58,5 +58,5 @@ Last verified by execution: see the test commands in `docs/local-development.md`
 - `strands` and `strands-harness` are 0.x developer-preview crates consumed by path.
 - Nova Lite sometimes narrates instead of calling a tool; the verification step catches it, but the turn is then rules.
 - Harness prompt overhead dominates token cost.
-- The server is a single process with an in-memory engine; no horizontal scaling.
-- No per-IP rate limiting; no TLS in the process.
+- The current server is a single process with an in-memory engine and is **not** the AWS artifact; the serverless port is open work.
+- No per-IP rate limiting and no TLS in that process (API Gateway provides both on AWS).

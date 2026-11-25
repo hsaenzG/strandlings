@@ -36,8 +36,8 @@ Tokens are 24 random bytes (192 bits), shown once at registration, and only thei
 
 ## Known gaps
 
-- Transport is plain HTTP on localhost. A real event needs TLS (reverse proxy, CloudFront/API Gateway, or IoT Core mutual TLS) before badges send tokens over Wi-Fi.
-- Device tokens are shared secrets, not X.509 certificates. *Target:* AWS IoT Core with a certificate and restrictive policy per device (`docs/deployment.md`).
+- Transport is plain HTTP on localhost. On AWS, API Gateway terminates TLS and throttles (50 rps, burst 100 in the template), which also covers the missing per-IP rate limit. Not deployed yet.
+- Device tokens are shared secrets, not X.509 certificates. *Target (phase 2):* AWS IoT Core with a certificate and a policy per device (`docs/deployment.md`).
 - The presenter token is one shared secret. Presenter names are free text for the audit trail, not identities. *Target:* Cognito or IAM Identity Center.
 - Audit entries are appended to `data/audit.jsonl` and kept in memory, not signed.
 - The snapshot file is not encrypted at rest.

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Placeholder so `cdk synth` and the tests work before the Rust Lambdas are built. NEVER deployed: bin/app.ts refuses stubs unless -c stubLambdas=true.
+exit 1

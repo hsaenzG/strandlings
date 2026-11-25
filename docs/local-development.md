@@ -60,4 +60,5 @@ docs/, .kiro/       documentation, steering, specs
 | Agent tools and brain (scripted `MockModel`) | 16 | `cargo test -p strandlings-agent` |
 | HTTP API (router-level) | 11 | `cargo test -p strandlings-server` |
 | Firmware core (C, ASan + UBSan) | 6 groups, 4 golden frames | `make -C firmware test` |
+| Serverless infrastructure (CDK, no AWS calls) | 24 | `make infra-test` |
 | Live | the demo and `live_probe` | need AWS credentials; **not part of CI** |

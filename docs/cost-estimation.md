@@ -26,17 +26,22 @@ Using on-demand Nova Lite list prices I recall of about $0.06 per million input 
 
 The caps are enforced in code (`acquire_inference`), per device and globally, and the presenter can turn cloud calls off instantly.
 
-## Infrastructure (target, not provisioned)
+## Infrastructure: serverless only (target, not provisioned)
 
-| Component | Notes |
-|---|---|
-| Today | A single Rust binary on a laptop. $0 beyond Bedrock |
-| API Gateway + Lambda (Rust, `cargo-lambda`) or ECS Fargate | The engine is stateful in memory; a Lambda deployment needs DynamoDB persistence first (see `docs/deployment.md`) |
-| DynamoDB | On-demand; this workload is a few hundred items and a few thousand writes per event |
-| IoT Core | Per-message pricing; 50 badges polling would be replaced by MQTT push |
-| CloudWatch | Logs and a small dashboard |
+Every component is pay-per-use, so an idle deployment costs almost nothing and `cdk destroy` ends the bill. The shape is in `docs/deployment.md`; the template is `infrastructure/`.
 
-No AWS resource was created for this project. **Approval is required before provisioning anything billable.**
+| Component | Billed by | Event-scale driver (50 badges, 4 hours) |
+|---|---|---|
+| API Gateway HTTP API | requests | 1 poll/s per badge ≈ 720 K requests (halve it with a 2 s poll) |
+| Lambda (Rust, arm64) | requests × duration × memory | a few ms per poll; agent turns ≤ 60 s but only a few thousand |
+| DynamoDB on-demand | read and write request units | roughly one read per poll, tens of thousands of writes |
+| SQS, EventBridge Scheduler | requests | 240 scheduler invocations, one message per due creature |
+| AppSync Events | operations and connection minutes | event batches of 5, dashboards connected for 4 hours |
+| Amplify Hosting | build minutes, data served | static files |
+| CloudWatch, SNS, Budgets | logs ingested, alarms, notifications | 14-day retention keeps it small |
+| Bedrock | tokens | see above: the dominant line |
+
+I did not re-check current list prices in this session, so there is no dollar total here. From memory the request-based services are cents at this scale and Bedrock is the only line that matters; confirm on the pricing pages and use AWS Pricing Calculator before the event. **No AWS resource was created for this project. Approval is required before provisioning anything billable.**
 
 ## Cost levers
 

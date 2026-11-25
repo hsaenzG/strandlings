@@ -188,6 +188,10 @@ flowchart LR
 
 Each layer is a 32×32 sprite with 1 bit of ink and 1 bit of mask. Species anchors move head and face items so accessories follow the silhouette, and the frame offset (0 or +1 row) is added to every layer so accessories follow the body motion. The same `compose` is implemented in `render.rs`, `web/lib/sprites.js` and `firmware/core/fw_core.c`, and four golden frames (including an all-items cat) are compared byte for byte in CI.
 
+## AWS target: serverless only
+
+The stage laptop runs one process (above). On AWS the same engine runs inside four short-lived Lambdas with state in DynamoDB, a minute tick from EventBridge Scheduler feeding an SQS queue that bounds model concurrency, DynamoDB Streams and AppSync Events for the live dashboard, and Amplify Hosting for the web app. No servers, containers or VPCs, enforced by a CDK Aspect and tests. Full diagram, data model and the remaining porting work: [deployment.md](deployment.md) and [ADR 0009](adr/0009-serverless-only-aws.md).
+
 ## Where each requirement lives
 
 | Concern | Code | Test |
