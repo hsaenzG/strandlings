@@ -1,0 +1,2 @@
+source /Users/hsaenz/Documents/github/strandlings/firmware/app/build/gdbinit/symbols
+source /Users/hsaenz/Documents/github/strandlings/firmware/app/build/gdbinit/connect

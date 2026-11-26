@@ -1,0 +1,13 @@
+# Target labels
+ bootloader
+# Source files and their labels
+/Users/hsaenz/Documents/github/strandlings/firmware/app/build/CMakeFiles/bootloader
+/Users/hsaenz/Documents/github/strandlings/firmware/app/build/CMakeFiles/bootloader.rule
+/Users/hsaenz/Documents/github/strandlings/firmware/app/build/CMakeFiles/bootloader-complete.rule
+/Users/hsaenz/Documents/github/strandlings/firmware/app/build/bootloader-prefix/src/bootloader-stamp/bootloader-build.rule
+/Users/hsaenz/Documents/github/strandlings/firmware/app/build/bootloader-prefix/src/bootloader-stamp/bootloader-configure.rule
+/Users/hsaenz/Documents/github/strandlings/firmware/app/build/bootloader-prefix/src/bootloader-stamp/bootloader-download.rule
+/Users/hsaenz/Documents/github/strandlings/firmware/app/build/bootloader-prefix/src/bootloader-stamp/bootloader-install.rule
+/Users/hsaenz/Documents/github/strandlings/firmware/app/build/bootloader-prefix/src/bootloader-stamp/bootloader-mkdir.rule
+/Users/hsaenz/Documents/github/strandlings/firmware/app/build/bootloader-prefix/src/bootloader-stamp/bootloader-patch.rule
+/Users/hsaenz/Documents/github/strandlings/firmware/app/build/bootloader-prefix/src/bootloader-stamp/bootloader-update.rule

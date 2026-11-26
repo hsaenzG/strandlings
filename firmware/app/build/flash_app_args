@@ -1,0 +1,2 @@
+--flash_mode dio --flash_freq 80m --flash_size 4MB
+0x1a0000 strandlings_badge.bin

@@ -1,6 +1,8 @@
 # Firmware and device protocol
 
-**Status: the portable core is built and tested on the host. The ESP-IDF application is a reference skeleton that has never been compiled or flashed. No physical badge was connected. Flashing needs your explicit approval.**
+**Status: the portable core is tested on the host. The ESP-IDF app (`firmware/app`) builds with ESP-IDF 5.5.5 and runs on a real HackGDL 2025 badge: display, buttons, LEDs, buzzer, serial provisioning and the local awakening are verified by hand. Wi-Fi and HTTP polling are written and compile but have not run against a backend.**
+
+Build and flash: source ESP-IDF 5.5, `cd firmware/app && idf.py build`, then write **only** `build/strandlings_badge.bin` at `0x1a0000`. Provision over the USB serial console at 115200 (`help`, `set ssid|pass|api|id|token`, `reboot`). Console extras: `demo`, `led r g b`, `beep`, `text` (display tests), `reset`, `forget`.
 
 ## What is where
 

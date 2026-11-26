@@ -19,12 +19,12 @@ Confidence labels: `VERIFIED` = read in a primary source in this session. `HYPOT
 | MCU | ESP32-S3 | VERIFIED | Store page, README |
 | Wi-Fi, BLE | Yes | VERIFIED | Store page |
 | Display | Integrated OLED, **SSD1306**, **128×64**, I²C, monochrome | VERIFIED for the driver and resolution defaults (Kconfig: `default SSD1306 if IDF_TARGET_ESP32S3`, `RESOLUTION_128X64`); physical panel not inspected | `Kconfig.projbuild` |
-| I²C pins | SDA = GPIO 8, SCL = GPIO 9 | HYPOTHESIS (Kconfig defaults, not checked against the schematic net names) | `Kconfig.projbuild` |
-| Buttons | 4: BACK 5, LEFT 17, MIDDLE 18, RIGHT 12 | HYPOTHESIS (Kconfig defaults) | `Kconfig.projbuild` |
-| NeoPixel | 3 LEDs, data on GPIO 10 | HYPOTHESIS for the pin, VERIFIED for the count | Kconfig, store page |
-| Buzzer | 1, GPIO 11 | HYPOTHESIS for the pin | Kconfig |
+| I²C pins | SDA = GPIO 8, SCL = GPIO 9 | VERIFIED on the board (I²C scan found one device at 0x3C; OLED init ok) | `Kconfig.projbuild` |
+| Buttons | 4: BACK 5, LEFT 17, MIDDLE 18, RIGHT 12 | VERIFIED on the board (each press read as level 0, idle 1) | `Kconfig.projbuild` |
+| NeoPixel | 3 LEDs, data on GPIO 10 | VERIFIED (user saw the LEDs light on `led 255 0 0`) | Kconfig, store page |
+| Buzzer | 1, GPIO 11 | VERIFIED (user heard it) | Kconfig |
 | Power | USB-C or 3×AAA holder; **no battery fuel gauge found**, so battery percentage is UNKNOWN | UNKNOWN | Store page |
-| Module variant (RAM, PSRAM, flash) | Schematic shows both `ESP32-S3-WROOM-1U-N16` and `ESP32-S3-WROOM-1-N4` as values. PSRAM: none listed | UNKNOWN: do not assume PSRAM | KiCad schematic |
+| Module variant (RAM, PSRAM, flash) | ESP32-S3 rev v0.2, 4 MB quad flash, **no PSRAM** (esptool, MAC c0:4e:30:1a:52:28). Partition table identical to upstream HackGDL 2025; our app lives in the 2 MB `factory` slot at 0x1a0000 | VERIFIED on the board | KiCad schematic |
 | Framework | ESP-IDF (built on the Minino platform), FreeRTOS, `espressif/button`, `espressif/led_strip` | VERIFIED | `idf_component.yml`, README |
 | Partitions | `nvs` 0x6000, `internal` spiffs 1.5 MB, `factory` app 2 MB | VERIFIED | `partitions.csv` |
 | Existing apps | BLE and Wi-Fi tools, a Digital Tamagotchi (TamaLib port) | VERIFIED | README |
@@ -44,9 +44,12 @@ Confidence labels: `VERIFIED` = read in a primary source in this session. `HYPOT
 
 | Test | Status |
 |---|---|
-| Flash a badge | **Pending, needs your approval before connecting or flashing a device** |
-| Confirm display controller and offsets | Pending |
-| Confirm button, NeoPixel, buzzer GPIOs | Pending |
-| Frame rate and refresh benchmark | Pending (the simulator's 10 fps is a design target, not a measurement) |
-| Wi-Fi provisioning and reconnect | Pending |
+| Back up the original firmware | Done: full 4 MB read, verified by a second identical read, sha256 `2be28d7d...0c1`. Restore: `esptool write_flash 0x0 <backup>` |
+| Flash a badge | Done, `factory` partition only (bootloader, partition table and NVS untouched). App 918 KB of 2 MB |
+| Display controller | SSD1306 at 0x3C answers and draws; orientation upright with `flip=false` (user confirmed) |
+| Button, NeoPixel, buzzer GPIOs | Done (see table above) |
+| Text rendering | Open: the user reports text rises toward the right edge. Grid test (`text` console command) pending a verdict: panel configuration or drawing code |
+| Awakening sequence on the badge (`demo` command) | Plays; user confirmed eggs, creature and text appear. Text alignment issue above |
+| Frame rate and refresh benchmark | Pending (10 fps is a design target, not a measurement) |
+| Wi-Fi provisioning, HTTP polling, reconnect | Code builds; **not tested** (no Wi-Fi credentials provided yet, backend not deployed) |
 | BLE proximity | Pending |
