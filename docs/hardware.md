@@ -48,7 +48,7 @@ Confidence labels: `VERIFIED` = read in a primary source in this session. `HYPOT
 | Flash a badge | Done, `factory` partition only (bootloader, partition table and NVS untouched). App 918 KB of 2 MB |
 | Display controller | SSD1306 at 0x3C answers and draws; orientation upright with `flip=false` (user confirmed) |
 | Button, NeoPixel, buzzer GPIOs | Done (see table above) |
-| Text rendering | Open: the user reports text rises toward the right edge. Grid test (`text` console command) pending a verdict: panel configuration or drawing code |
+| Text rendering and panel geometry | Done: a straight-on photo of the grid test shows straight, parallel lines. The apparent tilt in earlier photos was camera perspective, not a panel or driver problem |
 | Awakening sequence on the badge (`demo` command) | Plays; user confirmed eggs, creature and text appear. Text alignment issue above |
 | Frame rate and refresh benchmark | Pending (10 fps is a design target, not a measurement) |
 | Wi-Fi provisioning, HTTP polling, reconnect | Code builds; **not tested** (no Wi-Fi credentials provided yet, backend not deployed) |

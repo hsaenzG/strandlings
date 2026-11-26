@@ -521,6 +521,10 @@ static void console_exec(char *line) {
         say("led override for 5 s");
     } else if (!strcmp(line, "beep")) { play(T_SUCCESS); say("beep"); }
     else if (!strcmp(line, "text")) { LOCK(); g_text_test = (g_text_test + 1) % 3; UNLOCK(); say(g_text_test == 1 ? "text test" : g_text_test == 2 ? "grid test" : "tests off"); }
+    else if (!strcmp(line, "oled") && arg) {
+        unsigned d5 = 0x80, da = 0x12, d9 = 0xF1, db = 0x40; sscanf(arg, "%x %x %x %x", &d5, &da, &d9, &db);
+        LOCK(); esp_err_t r = oled_tune(d5, da, d9, db); UNLOCK(); printf("oled tune D5=%02X DA=%02X D9=%02X DB=%02X -> %s\r\n", d5, da, d9, db, esp_err_to_name(r)); fflush(stdout);
+    }
     else say("unknown command, try `help`");
 }
 static void console_task(void *a) {

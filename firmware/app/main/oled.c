@@ -45,3 +45,10 @@ esp_err_t oled_show(const uint8_t *fb) {
 
 esp_err_t oled_contrast(uint8_t c) { const uint8_t b[2] = {0x81, c}; return cmd(b, 2); }
 esp_err_t oled_power(bool on) { const uint8_t b = on ? 0xAF : 0xAE; return cmd(&b, 1); }
+
+/* Console experiment: re-send the timing/hardware config bytes (clock, COM pins, pre-charge, vcomh). */
+esp_err_t oled_tune(uint8_t d5, uint8_t da, uint8_t d9, uint8_t db) {
+    const uint8_t seq[][2] = {{0xD5, d5}, {0xDA, da}, {0xD9, d9}, {0xDB, db}};
+    for (size_t i = 0; i < 4; i++) { esp_err_t e = cmd(seq[i], 2); if (e != ESP_OK) return e; }
+    return ESP_OK;
+}
