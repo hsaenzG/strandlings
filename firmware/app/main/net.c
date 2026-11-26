@@ -7,15 +7,23 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static const char *TAG = "net";
 static volatile bool s_up;
+static volatile bool s_scanning; /* pauses auto-reconnect so a scan can run */
 bool net_up(void) { return s_up; }
 
 static void on_wifi(void *a, esp_event_base_t base, int32_t id, void *d) {
-    (void)a; (void)d;
+    (void)a;
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) esp_wifi_connect();
-    else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) { s_up = false; esp_wifi_connect(); }
+    else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        wifi_event_sta_disconnected_t *ev = d;
+        ESP_LOGW(TAG, "wifi disconnected, reason=%d", ev ? ev->reason : -1);
+        s_up = false;
+        if (!s_scanning) esp_wifi_connect();
+    }
     else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) { s_up = true; ESP_LOGI(TAG, "wifi connected"); }
 }
 
@@ -69,4 +77,22 @@ int net_request(const char *method, const char *path, const char *body, char *ou
     if (e != ESP_OK) ESP_LOGW(TAG, "%s %s failed: %s", method, path, esp_err_to_name(e));
     esp_http_client_cleanup(h);
     return st;
+}
+
+void net_scan_print(void) {
+    wifi_scan_config_t sc = {.show_hidden = true};
+    s_scanning = true;
+    esp_wifi_disconnect();
+    vTaskDelay(pdMS_TO_TICKS(500));
+    if (esp_wifi_scan_start(&sc, true) != ESP_OK) { printf("scan failed\r\n"); s_scanning = false; esp_wifi_connect(); return; }
+    uint16_t n = 0;
+    esp_wifi_scan_get_ap_num(&n);
+    if (n > 20) n = 20;
+    wifi_ap_record_t recs[20];
+    esp_wifi_scan_get_ap_records(&n, recs);
+    printf("%u network(s):\r\n", n);
+    for (int i = 0; i < n; i++) printf("  [%s] ch%d %ddBm\r\n", (char *)recs[i].ssid, recs[i].primary, recs[i].rssi);
+    fflush(stdout);
+    s_scanning = false;
+    esp_wifi_connect();
 }

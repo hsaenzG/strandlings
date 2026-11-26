@@ -231,13 +231,15 @@ export class StrandlingsStack extends Stack {
     this.table.grantReadWriteData(agentFn);
     // Bedrock: the inference profile in this account plus the foundation models it routes to.
     const baseModel = modelId.replace(/^(us|eu|apac|global)\./, '');
-    agentFn.addToRolePolicy(new iam.PolicyStatement({
+    const bedrockInvoke = () => new iam.PolicyStatement({
       actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
       resources: [
         this.formatArn({ service: 'bedrock', resource: 'inference-profile', resourceName: modelId, account: this.account, region: this.region }),
         `arn:${this.partition}:bedrock:*::foundation-model/${baseModel}`,
       ],
-    }));
+    });
+    agentFn.addToRolePolicy(bedrockInvoke());
+    apiFn.addToRolePolicy(bedrockInvoke()); // the API Lambda also runs short model calls (quest story, decisions)
     this.table.grantReadWriteData(tickFn); // reads the config and claims due creatures with a conditional update
     agentQueue.grantSendMessages(tickFn);
     this.eventsApi.grantPublish(streamFn);

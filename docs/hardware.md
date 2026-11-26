@@ -49,7 +49,10 @@ Confidence labels: `VERIFIED` = read in a primary source in this session. `HYPOT
 | Display controller | SSD1306 at 0x3C answers and draws; orientation upright with `flip=false` (user confirmed) |
 | Button, NeoPixel, buzzer GPIOs | Done (see table above) |
 | Text rendering and panel geometry | Done: a straight-on photo of the grid test shows straight, parallel lines. The apparent tilt in earlier photos was camera perspective, not a panel or driver problem |
-| Awakening sequence on the badge (`demo` command) | Plays; user confirmed eggs, creature and text appear. Text alignment issue above |
+| Awakening sequence | Done on the real badge, triggered by the deployed backend (`/api/admin/devices/{id}/activate`): egg, hatch, greeting, serial number, starter item all appeared in order; LEDs and sound accompanied it. The `awakened` flag persisted in NVS |
+| Activities from the backend | Done: `START_ACTIVITY` (model-chosen explore, walk) changes expression and motion on the badge. The badge keeps a local table of expression, effect and motion per activity (the command carries only the activity id) |
+| Effects (`fx/*`) on a 1-bit panel | Found and fixed on hardware: the 5x5 glyphs are drawn over the white body by the compositor and are invisible. The firmware now draws them 2x beside the creature. The web renderer is unchanged. Confirmed visible by the user |
+| Wi-Fi, HTTPS polling, reconnect | Done against the deployed API Gateway through an iPhone hotspot (2.4 GHz, "Maximize compatibility" on): connect, TLS validated with the cert bundle, state sync, command poll, ack. Reconnect after the hotspot was switched off and on worked. Each poll opens a new TLS connection, about 2.2 s per cycle (not optimized) |
 | Frame rate and refresh benchmark | Pending (10 fps is a design target, not a measurement) |
-| Wi-Fi provisioning, HTTP polling, reconnect | Code builds; **not tested** (no Wi-Fi credentials provided yet, backend not deployed) |
+| Synchronized celebration across two badges | Not tested on hardware (one physical badge). Only the server side was tested with a virtual second badge |
 | BLE proximity | Pending |

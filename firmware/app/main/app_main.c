@@ -251,6 +251,7 @@ static void exec_action(cJSON *a, uint32_t t) {
         strlcpy(g_prop, p ? p : "", sizeof g_prop);
         g_act_start = sa ? srv_to_local(sa->valuedouble) : t;
         g_act_end = g_act_start + (d ? (uint32_t)(d->valuedouble * 1000) : 5000);
+        ESP_LOGI(TAG, "activity %s start_in=%ld ms for %lu ms", g_act, (long)((int32_t)g_act_start - (int32_t)t), (unsigned long)(g_act_end - g_act_start));
     } else if (!strcmp(type, "PLAY_AWAKENING")) {
         if (fw_should_play_awakening(g_awakened, true) && !g_aw_active)
             start_awakening(cJSON_GetStringValue(cJSON_GetObjectItem(a, "greeting")), cJSON_GetStringValue(cJSON_GetObjectItem(a, "serial")),
@@ -273,13 +274,48 @@ static void exec_action(cJSON *a, uint32_t t) {
     }
 }
 
+/* Mirrors content/activities.json (expression, fx, motion). The command carries only the activity id. */
+typedef struct { const char *id, *expr, *fx; char motion; } act_def_t; /* motion: w walk, b bounce, s still */
+static const act_def_t ACTS[] = {
+    {"idle", "neutral", NULL, 's'}, {"walk", "happy", NULL, 'w'}, {"sleep", "sleeping", "zzz", 's'}, {"dance", "excited", "note", 'b'},
+    {"explore", "curious", NULL, 'w'}, {"try_on_accessory", "wink", "sparkle", 'b'}, {"admire_collectible", "happy", "sparkle", 's'},
+    {"wave_at_nearby", "happy", "wave", 'b'}, {"celebrate", "celebrating", "heart", 'b'}, {"remember_encounter", "thinking", "heart", 's'},
+    {"wait_for_friend", "curious", "exclaim", 's'},
+};
+static const act_def_t *act_def(const char *id) {
+    for (size_t i = 0; i < sizeof ACTS / sizeof ACTS[0]; i++) if (!strcmp(ACTS[i].id, id)) return &ACTS[i];
+    return NULL;
+}
+
 /* ---------------- render ---------------- */
+static void draw_creature_fx(const char *species, const char *expr, const char *prop, const char *fx, int frame, int x, int y);
 static void draw_creature(const char *species, const char *expr, const char *prop, int frame, int x, int y) {
+    draw_creature_fx(species, expr, prop, NULL, frame, x, y);
+}
+static void draw_creature_fx(const char *species, const char *expr, const char *prop, const char *fx, int frame, int x, int y) {
     const char *outfit[FW_SLOT_COUNT];
     for (int i = 0; i < FW_SLOT_COUNT; i++) outfit[i] = g_outfit[i][0] ? g_outfit[i] : NULL;
     fw_layer_t layers[FW_MAX_LAYERS];
     int n = fw_compose(species, outfit, frame, expr, prop && *prop ? prop : NULL, NULL, layers);
     fw_blit(g_fb, layers, n, x, y);
+    /* Effects are 5x5 glyphs. On a 1-bit panel a white glyph over the white body is invisible, so draw them beside the
+     * creature at 2x with a small bob (the web/colour renderer keeps the compositor placement). */
+    if (fx) {
+        char nm[24];
+        snprintf(nm, sizeof nm, "fx/%s", fx);
+        const fw_sprite_t *sp = fw_find(nm);
+        if (sp) {
+            const int bob = (frame & 1) ? -2 : 0;
+            const int xs[2] = {x + 34, x - 12};
+            for (int side = 0; side < 2; side++)
+                for (int j = 0; j < 5; j++)
+                    for (int i = 0; i < 5; i++)
+                        if ((sp->ink[j * 4 + (i >> 3)] >> (7 - (i & 7))) & 1) {
+                            const int px = xs[side] + i * 2, py = y + 4 + bob + j * 2 + side * 6;
+                            put_px(px, py); put_px(px + 1, py); put_px(px, py + 1); put_px(px + 1, py + 1);
+                        }
+        }
+    }
 }
 
 static void finish_awakening(void) {
@@ -335,8 +371,13 @@ static void render_frame(uint32_t t) {
         bool act = g_act_end > t && g_act_start <= t;
         draw_text(0, 0, g_cfg.name[0] ? g_cfg.name : g_species, 16);
         draw_text(128 - 6 * 3, 0, net_up() ? "ON" : (cfg_ready() ? "--" : "OFF"), 3);
-        if (offline && !g_expr_until) expr = "offline";
-        draw_creature(g_species[0] ? g_species : "frog", expr, act ? g_prop : NULL, frame, 48, 10);
+        const act_def_t *ad = act ? act_def(g_act) : NULL;
+        int cx = 48, cy = 10;
+        if (ad && !g_expr_until) expr = ad->expr;
+        if (ad && ad->motion == 'w') { int ph = (int)(t % 6000); cx = 48 + (ph < 3000 ? ph : 6000 - ph) / 100 - 15; } /* walks +-15 px */
+        if (ad && ad->motion == 'b') cy -= (int)((t / 250) & 1) * 2;
+        if (offline && !g_expr_until && !ad) expr = "offline";
+        draw_creature_fx(g_species[0] ? g_species : "frog", expr, act ? g_prop : NULL, ad ? ad->fx : NULL, frame, cx, cy);
         if (g_msg_until > t) draw_wrapped(46, g_msg, 21, 2);
         else if (act) draw_wrapped(54, g_act, 21, 1);
     }
@@ -524,6 +565,11 @@ static void console_exec(char *line) {
     else if (!strcmp(line, "oled") && arg) {
         unsigned d5 = 0x80, da = 0x12, d9 = 0xF1, db = 0x40; sscanf(arg, "%x %x %x %x", &d5, &da, &d9, &db);
         LOCK(); esp_err_t r = oled_tune(d5, da, d9, db); UNLOCK(); printf("oled tune D5=%02X DA=%02X D9=%02X DB=%02X -> %s\r\n", d5, da, d9, db, esp_err_to_name(r)); fflush(stdout);
+    }
+    else if (!strcmp(line, "scan")) net_scan_print();
+    else if (!strcmp(line, "act") && arg) {
+        LOCK(); strlcpy(g_act, arg, sizeof g_act); g_prop[0] = 0; g_act_start = now_ms(); g_act_end = g_act_start + 20000; g_demo_mode = true; UNLOCK();
+        printf("activity %s for 20 s (known=%d)\r\n", arg, act_def(arg) != NULL); fflush(stdout);
     }
     else say("unknown command, try `help`");
 }

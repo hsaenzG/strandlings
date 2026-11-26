@@ -1,8 +1,8 @@
 # Firmware and device protocol
 
-**Status: the portable core is tested on the host. The ESP-IDF app (`firmware/app`) builds with ESP-IDF 5.5.5 and runs on a real HackGDL 2025 badge: display, buttons, LEDs, buzzer, serial provisioning and the local awakening are verified by hand. Wi-Fi and HTTP polling are written and compile but have not run against a backend.**
+**Status: the portable core is tested on the host. The ESP-IDF app (`firmware/app`) builds with ESP-IDF 5.5.5 and runs on a real HackGDL 2025 badge: display, buttons, LEDs, buzzer, serial provisioning and the local awakening are verified by hand. Wi-Fi, HTTPS polling, commands, acks and the real awakening have run against the deployed serverless backend (see `docs/hardware.md`). Not yet verified: two-badge synchronized celebration on hardware.**
 
-Build and flash: source ESP-IDF 5.5, `cd firmware/app && idf.py build`, then write **only** `build/strandlings_badge.bin` at `0x1a0000`. Provision over the USB serial console at 115200 (`help`, `set ssid|pass|api|id|token`, `reboot`). Console extras: `demo`, `led r g b`, `beep`, `text` (display tests), `reset`, `forget`.
+Build and flash: source ESP-IDF 5.5, `cd firmware/app && idf.py build`, then write **only** `build/strandlings_badge.bin` at `0x1a0000`. Provision over the USB serial console at 115200 (`help`, `set ssid|pass|api|id|token`, `reboot`). Console extras: `scan` (list 2.4 GHz networks; the ESP32-S3 cannot see 5 GHz), `act <activity>` (local activity test), `oled <D5> <DA> <D9> <DB>` (panel timing experiment), `demo`, `led r g b`, `beep`, `text` (display tests), `reset`, `forget`.
 
 ## What is where
 

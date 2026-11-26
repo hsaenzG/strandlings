@@ -132,18 +132,22 @@ describe('the AWS deployment is serverless only', () => {
   it('restricts Bedrock to the configured Nova profile and its foundation model', () => {
     const statements = resourcesOf(template, 'AWS::IAM::Policy').flatMap((p) => p.Properties.PolicyDocument.Statement as any[]);
     const bedrock = statements.filter((s) => ([] as string[]).concat(s.Action).some((a) => a.startsWith('bedrock:')));
-    expect(bedrock).toHaveLength(1);
+    expect(bedrock).toHaveLength(2); /* api + agent, same scope */
     expect(JSON.stringify(bedrock[0].Resource)).toContain('inference-profile/us.amazon.nova-lite-v1:0');
     expect(JSON.stringify(bedrock[0].Resource)).toContain('foundation-model/amazon.nova-lite-v1:0');
     expect(JSON.stringify(bedrock[0].Resource)).not.toMatch(/"\*"/);
   });
 
-  it('gives only the agent function Bedrock access and only the stream function AppSync publish rights', () => {
+  it('gives only the agent and api functions Bedrock access and only the stream function AppSync publish rights', () => {
     const json = JSON.stringify(template.toJSON());
     expect((json.match(/bedrock:InvokeModel/g) ?? []).length).toBeGreaterThan(0);
     const policies = resourcesOf(template, 'AWS::IAM::Policy');
     const withBedrock = policies.filter((p) => JSON.stringify(p).includes('bedrock:'));
-    expect(withBedrock.map((p) => JSON.stringify(p.Properties.Roles))).toEqual([expect.stringContaining('agent')]);
+    const bedrockRoles = withBedrock.map((p) => JSON.stringify(p.Properties.Roles)).sort();
+    expect(bedrockRoles).toHaveLength(2);
+    expect(bedrockRoles.some((r) => r.includes('agent'))).toBe(true);
+    expect(bedrockRoles.some((r) => r.includes('api'))).toBe(true);
+    expect(bedrockRoles.some((r) => r.includes('tick') || r.includes('stream'))).toBe(false);
     const withPublish = policies.filter((p) => JSON.stringify(p).includes('appsync:EventPublish'));
     expect(withPublish.map((p) => JSON.stringify(p.Properties.Roles))).toEqual([expect.stringContaining('stream')]);
   });
