@@ -216,6 +216,9 @@ pub struct Strandling {
     /// format -> SHA-256 of the PNG the owner approved for sharing.
     pub approved_cards: BTreeMap<String, String>,
     pub next_memory: u32,
+    /// The runner mission (single player): the model-made world and the player's progress.
+    #[serde(default)]
+    pub runner: crate::runner::RunnerState,
 }
 
 impl Strandling {
@@ -286,6 +289,9 @@ pub struct Quest {
     pub created_at: Ms,
     pub expires_at: Ms,
     pub completed_at: Option<Ms>,
+    /// Participants that play their own half automatically (software partners for a lone physical badge). Set by the presenter.
+    #[serde(default)]
+    pub auto_players: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]

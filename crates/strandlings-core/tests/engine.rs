@@ -620,3 +620,35 @@ fn state_roundtrips_through_json() {
     assert_eq!(w2.strandlings["byte-001"].device_token_hash, "dev-byte-001", "auth survives a restart");
     assert_eq!(w2.quests.len(), 1);
 }
+
+#[test]
+fn a_software_partner_answers_its_own_turns_so_one_badge_can_finish_a_relay() {
+    let mut e = engine();
+    let (a, b) = friends(&mut e);
+    let q = e.propose_quest(&Actor::Agent(a.clone()), "first-encounter", &a, &b, flavor(), 10_000).unwrap();
+    accept_both(&mut e, &q.id, &a, &b);
+    assert!(e.set_auto_players(&q.id, &["nobody".to_string()]).is_err(), "must be a participant");
+    e.set_auto_players(&q.id, &[b.clone()]).unwrap();
+    // The human holds the even steps (0, 2). After each of its answers the partner plays the odd step.
+    let mine = e.clue(&q.id, &a).unwrap();
+    assert_eq!(mine.len(), 2);
+    for (step, sym) in mine {
+        e.submit_quest_step(&Actor::Device(a.clone()), &q.id, &a, step, Some(&sym), None, 11_000 + step as i64).unwrap();
+        e.auto_play_relay(&q.id, 11_000 + step as i64);
+    }
+    let done = &e.world.quests[&q.id];
+    assert_eq!(done.state, QuestState::Completed);
+    assert!(e.get(&a).unwrap().owns("genesis-commemorative-badge"));
+}
+
+#[test]
+fn a_software_partner_that_holds_step_zero_plays_it_as_soon_as_the_quest_is_active() {
+    let mut e = engine();
+    let (a, b) = friends(&mut e);
+    let q = e.propose_quest(&Actor::Agent(a.clone()), "first-encounter", &a, &b, flavor(), 10_000).unwrap();
+    accept_both(&mut e, &q.id, &a, &b);
+    e.set_auto_players(&q.id, &[a.clone()]).unwrap(); // participants[0] owns steps 0 and 2
+    assert_eq!(e.auto_play_relay(&q.id, 11_000), 1, "plays step 0, then waits for the human on step 1");
+    assert_eq!(e.world.quests[&q.id].next_step, 1);
+    assert_eq!(e.auto_play_relay(&q.id, 11_001), 0, "nothing to do while the human's turn is pending");
+}

@@ -46,3 +46,7 @@ lto = "thin"
 codegen-units = 4
 strip = true
 panic = "abort"
+
+# The runner generator proves every screen with an exact solver; keep it fast in debug test builds.
+[profile.dev.package.strandlings-core]
+opt-level = 2

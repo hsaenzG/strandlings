@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../core/fw_core.h"
+#include "../core/fw_runner.h"
 #include "golden_cases.h"
 
 static int failures = 0;
@@ -113,8 +114,68 @@ static void test_assets_fit_the_budget(void) {
     printf("sprite table: %d sprites, %zu bytes flash, framebuffer %d bytes RAM\n", FW_SPRITE_COUNT, sizeof(FW_SPRITES), FW_FB_BYTES);
 }
 
+
+/* Replays the Rust solver's input traces through the C physics: both must clear every screen, and doing nothing must die. */
+static void test_runner_golden(void) {
+    FILE *f = fopen("tests/runner_golden.txt", "r");
+    CHECK(f != NULL, "missing tests/runner_golden.txt (run `cargo test -p strandlings-core --test runner` first)");
+    if (!f) return;
+    static fwr_level_t lv;
+    static int presses[400];
+    int screens = 0;
+    char word[16];
+    while (fscanf(f, "%15s", word) == 1) {
+        int frames = 0, np = 0, nobs = 0;
+        CHECK(strcmp(word, "level") == 0, "expected `level`, got %s", word);
+        CHECK(fscanf(f, "%d %d %d", &lv.speed8, &lv.length_px, &nobs) == 3, "level header");
+        CHECK(nobs <= FWR_MAX_OBS, "obstacle count %d exceeds the firmware limit %d", nobs, FWR_MAX_OBS);
+        lv.n = nobs;
+        CHECK(fscanf(f, "%15s", word) == 1 && strcmp(word, "obs") == 0, "expected obs");
+        for (int i = 0; i < nobs; i++) {
+            int x, k;
+            CHECK(fscanf(f, "%d,%d", &x, &k) == 2, "obstacle %d", i);
+            lv.obs[i].x = (int16_t)x;
+            lv.obs[i].kind = (uint8_t)k;
+        }
+        CHECK(fscanf(f, "%15s", word) == 1 && strcmp(word, "presses") == 0, "expected presses");
+        /* the presses line ends at a newline; read numbers until the next keyword */
+        long pos;
+        for (;;) {
+            pos = ftell(f);
+            int v;
+            if (fscanf(f, "%d", &v) == 1) { if (np < 400) presses[np++] = v; } else break;
+        }
+        fseek(f, pos, SEEK_SET);
+        CHECK(fscanf(f, "%15s", word) == 1 && strcmp(word, "frames") == 0, "expected frames");
+        CHECK(fscanf(f, "%d", &frames) == 1, "frames value");
+        CHECK(frames == fwr_frames(&lv), "frame count: rust %d, c %d", frames, fwr_frames(&lv));
+
+        fwr_sim_t s;
+        fwr_reset(&s);
+        int pi = 0;
+        fwr_outcome_t out = FWR_RUNNING;
+        while (out == FWR_RUNNING && s.frame < frames + 400) {
+            const bool jump = pi < np && presses[pi] == s.frame;
+            if (jump) pi++;
+            out = fwr_step(&s, jump, &lv);
+        }
+        CHECK(out == FWR_CLEARED, "screen %d: replay of the Rust trace ended %d at frame %d (want cleared)", screens + 1, (int)out, s.frame);
+        CHECK(s.frame == frames, "screen %d cleared at frame %d, rust says %d", screens + 1, s.frame, frames);
+
+        fwr_reset(&s);
+        out = FWR_RUNNING;
+        while (out == FWR_RUNNING && s.frame < frames + 400) out = fwr_step(&s, false, &lv);
+        CHECK(out == FWR_DEAD, "screen %d: doing nothing must die", screens + 1);
+        screens++;
+    }
+    fclose(f);
+    CHECK(screens == FWR_LEVELS, "golden file has %d screens, want %d", screens, FWR_LEVELS);
+    printf("runner: %d screens replayed from the Rust solver traces\n", screens);
+}
+
 int main(void) {
     test_golden_frames();
+    test_runner_golden();
     test_unknown_assets_never_crash();
     test_delay_and_power();
     test_weighted_pick();

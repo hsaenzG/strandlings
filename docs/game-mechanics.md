@@ -58,3 +58,8 @@ See [event-collectibles.md](event-collectibles.md). In short: owned items only, 
 ## Not implemented from the master prompt
 
 Hunger, energy and happiness needs, levels and XP, feeding/playing mechanics, and the four-personality *needs* simulation are outside the Genesis extension and are **not built**. The structure for them is the same: a counter in `Strandling`, a deterministic rule in the engine, a condition in `achievements.json`.
+
+## Missions
+
+* **Quests** (two creatures): sequence relay and beat match. A presenter can mark a participant as a software partner (`auto` on the quest trigger) so one physical badge can finish a quest alone; the partner answers its own turns in a relay and taps with the player in beat match.
+* **Runner** (one creature): a side-scroller with a model-made world and five screens. See [runner-mission.md](runner-mission.md).

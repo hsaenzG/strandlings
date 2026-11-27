@@ -23,6 +23,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "fw_core.h"
+#include "fw_runner.h"
 #include "led_strip.h"
 #include "net.h"
 #include "nvs_flash.h"
@@ -70,6 +71,31 @@ static QueueHandle_t g_btnq, g_soundq;
 static led_strip_handle_t g_strip;
 static uint8_t g_fb[FW_FB_BYTES];
 static bool g_oled_ok;
+
+/* ---- on-device UI state (guarded by g_mx) ---- */
+typedef enum { UI_HOME, UI_MENU, UI_OUTFIT, UI_QUESTS, UI_QUEST, UI_FRIENDS, UI_ME, UI_GAME } ui_t;
+typedef struct { int btn; bool lng; } btn_ev_t;
+typedef enum { R_REFRESH, R_EQUIP, R_DECIDE, R_SUBMIT, R_TAP, R_RUNNER_OPEN, R_RUNNER_RESULT, R_UNEQUIP } req_kind_t;
+typedef struct { req_kind_t kind; char a[56]; char b[12]; int n; int64_t t; } req_t;
+typedef struct {
+    char id[56], title[40], tpl[28];
+    uint8_t state; /* 0 proposed, 1 active, 2 finished */
+    int8_t my_dec; /* -1 none, 1 accepted, 0 declined */
+    int next_step, steps, clue_n;
+    uint8_t clue_step[8];
+    char clue_sym[8][8];
+} quest_t;
+static ui_t g_ui;
+static int g_sel, g_q_sel, g_taps;
+static uint32_t g_ui_last, g_refresh_at;
+static char g_inv[16][40]; static int g_inv_n;
+static char g_friends[8][24]; static int g_fr_n;
+static quest_t g_q[4]; static int g_q_n;
+static char g_serial[20], g_pers[16];
+static int g_prev_slot = -1; static char g_prev_item[40];
+static QueueHandle_t g_evq, g_reqq;
+static volatile bool g_game_active; /* set while a run is in progress: button presses become jumps */
+static volatile int g_jump_req;
 
 #define LOCK() xSemaphoreTake(g_mx, portMAX_DELAY)
 #define UNLOCK() xSemaphoreGive(g_mx)
@@ -152,6 +178,7 @@ static const note_t T_HELLO[] = {{1200, 80}, {1600, 80}, {2000, 120}, {0, 0}};
 static const note_t T_SUCCESS[] = {{1500, 90}, {2000, 90}, {2600, 160}, {0, 0}};
 static const note_t T_CELEB[] = {{1500, 80}, {1900, 80}, {2300, 80}, {2800, 80}, {2300, 80}, {2800, 200}, {0, 0}};
 static const note_t T_ERROR[] = {{500, 140}, {350, 220}, {0, 0}};
+static const note_t T_JUMP[] = {{1700, 25}, {2100, 20}, {0, 0}};
 static const note_t *tone_by_name(const char *n) {
     if (!strcmp(n, "hello")) return T_HELLO;
     if (!strcmp(n, "success")) return T_SUCCESS;
@@ -264,6 +291,7 @@ static void exec_action(cJSON *a, uint32_t t) {
         g_cel_end = st + (d ? (uint32_t)d->valuedouble : 5000);
         if (m) { strlcpy(g_msg, m, sizeof g_msg); g_msg_until = g_cel_end; }
         strlcpy(g_expr, "celebrating", sizeof g_expr); g_expr_until = g_cel_end;
+        g_ui = UI_HOME; /* a finished quest celebrates on the main screen */
         play(T_CELEB);
     } else if (!strcmp(type, "SET_POLICY")) {
         cJSON *q = cJSON_GetObjectItem(a, "quiet_mode"), *mn = cJSON_GetObjectItem(a, "local_min_s"), *mx = cJSON_GetObjectItem(a, "local_max_s");
@@ -277,7 +305,7 @@ static void exec_action(cJSON *a, uint32_t t) {
 /* Mirrors content/activities.json (expression, fx, motion). The command carries only the activity id. */
 typedef struct { const char *id, *expr, *fx; char motion; } act_def_t; /* motion: w walk, b bounce, s still */
 static const act_def_t ACTS[] = {
-    {"idle", "neutral", NULL, 's'}, {"walk", "happy", NULL, 'w'}, {"sleep", "sleeping", "zzz", 's'}, {"dance", "excited", "note", 'b'},
+    {"idle", "neutral", NULL, 's'}, {"walk", "happy", NULL, 'w'}, {"sleep", "sleeping", "zzz", 's'}, {"dance", "excited", "note", 'd'},
     {"explore", "curious", NULL, 'w'}, {"try_on_accessory", "wink", "sparkle", 'b'}, {"admire_collectible", "happy", "sparkle", 's'},
     {"wave_at_nearby", "happy", "wave", 'b'}, {"celebrate", "celebrating", "heart", 'b'}, {"remember_encounter", "thinking", "heart", 's'},
     {"wait_for_friend", "curious", "exclaim", 's'},
@@ -295,6 +323,7 @@ static void draw_creature(const char *species, const char *expr, const char *pro
 static void draw_creature_fx(const char *species, const char *expr, const char *prop, const char *fx, int frame, int x, int y) {
     const char *outfit[FW_SLOT_COUNT];
     for (int i = 0; i < FW_SLOT_COUNT; i++) outfit[i] = g_outfit[i][0] ? g_outfit[i] : NULL;
+    if (g_prev_slot >= 0) outfit[g_prev_slot] = g_prev_item; /* outfit screen preview */
     fw_layer_t layers[FW_MAX_LAYERS];
     int n = fw_compose(species, outfit, frame, expr, prop && *prop ? prop : NULL, NULL, layers);
     fw_blit(g_fb, layers, n, x, y);
@@ -327,6 +356,7 @@ static void finish_awakening(void) {
     play(T_SUCCESS); /* demo mode stays on until reboot so the creature remains visible */
 }
 
+static void render_ui(uint32_t t);
 static void render_frame(uint32_t t) {
     memset(g_fb, 0, sizeof g_fb);
     int frame = (int)(t / 900);
@@ -364,6 +394,8 @@ static void render_frame(uint32_t t) {
         if (l.sprite) fw_blit(g_fb, &l, 1, 48, 10);
         if (!cfg_ready()) { draw_text(10, 46, "serial 115200: help", 21); draw_text(10, 55, "set ssid/api/id/token", 21); }
         else draw_text(net_up() ? 22 : 16, 50, net_up() ? "waiting for hatch" : "connecting wifi...", 21);
+    } else if (g_ui != UI_HOME) {
+        render_ui(t);
     } else {
         if (g_expr_until && g_expr_until <= t) { strlcpy(g_expr, "neutral", sizeof g_expr); g_expr_until = 0; }
         bool offline = cfg_ready() && !net_up();
@@ -376,23 +408,610 @@ static void render_frame(uint32_t t) {
         if (ad && !g_expr_until) expr = ad->expr;
         if (ad && ad->motion == 'w') { int ph = (int)(t % 6000); cx = 48 + (ph < 3000 ? ph : 6000 - ph) / 100 - 15; } /* walks +-15 px */
         if (ad && ad->motion == 'b') cy -= (int)((t / 250) & 1) * 2;
+        if (ad && ad->motion == 'd') { /* dance: sweep across the whole 128 px screen and back, hopping to the beat */
+            const int period = 4800, ph = (int)(t % period);
+            cx = (ph < period / 2 ? ph : period - ph) * 96 / (period / 2);
+            static const int HOP[4] = {0, -4, -6, -4};
+            cy = 14 + HOP[(t / 120) & 3];
+        }
         if (offline && !g_expr_until && !ad) expr = "offline";
         draw_creature_fx(g_species[0] ? g_species : "frog", expr, act ? g_prop : NULL, ad ? ad->fx : NULL, frame, cx, cy);
         if (g_msg_until > t) draw_wrapped(46, g_msg, 21, 2);
         else if (act) draw_wrapped(54, g_act, 21, 1);
+        else if (t - g_last_input < 8000) { draw_text(0, 48, "LEFT dance RIGHT wave", 21); draw_text(0, 56, "MID menu   BACK sleep", 21); }
     }
     led_update(t, celebrating, g_aw_active);
+}
+
+/* ---------------- on-device UI ---------------- */
+static void ui_header(const char *t);
+static void ui_hint(const char *h, uint32_t t);
+static void draw_big(int x, int y, const char *s, int sc);
+/* ---------------- runner mission: a side-scroller (Geometry Dash style) ---------------- */
+#define GY 56 /* screen row of the ground surface */
+typedef enum { GS_LOAD, GS_ERR, GS_TITLE, GS_PLAY, GS_DEAD, GS_CLEAR, GS_ALL } gstate_t;
+typedef struct { char name[20]; char bg[12]; fwr_level_t lv; } glevel_t;
+static glevel_t g_lv[FWR_LEVELS];
+static char g_gtitle[28], g_gstory[80], g_gskin[12] = "spikes", g_gground[10] = "flat";
+static bool g_cleared[FWR_LEVELS];
+static uint8_t g_best[FWR_LEVELS];
+static bool g_pack_ok;
+static gstate_t g_gs;
+static int g_gsel, g_ready, g_jbuf, g_dead_pct;
+static fwr_sim_t g_sim;
+static uint32_t g_gs_t;
+static uint16_t g_av[4][16]; /* 16x16 avatar: run A, run B, jump, dead */
+static void push_req(req_kind_t k, const char *a, const char *b, int n, int64_t tt);
+
+static int get_px(int x, int y) { return (g_fb[(y >> 3) * FW_OLED_W + x] >> (y & 7)) & 1; }
+static void clr_px(int x, int y) {
+    if (x < 0 || x >= FW_OLED_W || y < 0 || y >= FW_OLED_H) return;
+    g_fb[(y >> 3) * FW_OLED_W + x] &= (uint8_t)~(1u << (y & 7));
+}
+static void hl(int x0, int x1, int y) { for (int x = x0; x <= x1; x++) put_px(x, y); }
+static void vl(int x, int y0, int y1) { for (int y = y0; y <= y1; y++) put_px(x, y); }
+static void box(int x, int y, int w, int h) { hl(x, x + w - 1, y); hl(x, x + w - 1, y + h - 1); vl(x, y, y + h - 1); vl(x + w - 1, y, y + h - 1); }
+static void clr_rect(int x, int y, int w, int h) { for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) clr_px(x + i, y + j); }
+static uint32_t hsh(uint32_t i) { i *= 2654435761u; i ^= i >> 15; i *= 2246822519u; return i ^ (i >> 13); }
+static int posmod(int a, int m) { int r = a % m; return r < 0 ? r + m : r; }
+static int tri(int x, int period, int amp) { int p = posmod(x, period), half = period / 2; return (p < half ? p : period - p) * amp / half; }
+static const int8_t SIN16[16] = {0, 3, 6, 7, 8, 7, 6, 3, 0, -3, -6, -7, -8, -7, -6, -3};
+static void circle(int cx, int cy, int r) {
+    int x = r, y = 0, e = 1 - r;
+    while (x >= y) {
+        put_px(cx + x, cy + y); put_px(cx - x, cy + y); put_px(cx + x, cy - y); put_px(cx - x, cy - y);
+        put_px(cx + y, cy + x); put_px(cx - y, cy + x); put_px(cx + y, cy - x); put_px(cx - y, cy - x);
+        y++;
+        if (e < 0) e += 2 * y + 1; else { x--; e += 2 * (y - x) + 1; }
+    }
+}
+
+/* Backdrops: sparse on purpose, so obstacles stay readable on a 1-bit panel. `sc` is the world scroll in pixels. */
+static void draw_bg(const char *bg, int sc, uint32_t t) {
+    if (!strcmp(bg, "stars") || !strcmp(bg, "space")) {
+        for (int i = 0; i < 16; i++) {
+            if (((t / 300) + (uint32_t)i) % 6 == 0) continue; /* twinkle */
+            put_px(posmod((int)(hsh(i) % 190) - sc / 4, 128), 3 + (int)(hsh(i + 99) % 36));
+        }
+        if (!strcmp(bg, "space")) {
+            int cx = 128 + 30 - posmod(sc / 6, 220);
+            circle(cx, 22, 9); hl(cx - 14, cx + 14, 23); /* planet with a ring */
+        }
+    } else if (!strcmp(bg, "clouds")) {
+        for (int i = 0; i < 3; i++) {
+            int x = posmod(i * 56 + 10 - sc / 3, 160) - 20, y = 8 + (i * 11) % 22;
+            circle(x + 6, y + 4, 4); circle(x + 13, y + 3, 5); hl(x, x + 18, y + 8);
+        }
+    } else if (!strcmp(bg, "mountains")) {
+        for (int x = 0; x < 128; x++) {
+            int w = x + sc / 3;
+            put_px(x, 46 - tri(w, 64, 20) - tri(w * 2 + 17, 40, 4));
+        }
+    } else if (!strcmp(bg, "city")) {
+        int k0 = (sc / 2) / 18;
+        for (int j = 0; j < 9; j++) {
+            int idx = k0 + j, bx = idx * 18 - sc / 2, h = 14 + (int)(hsh(idx) % 22);
+            box(bx, GY - 1 - h, 14, h);
+            for (int wy = GY - h + 3; wy < GY - 4; wy += 6) { put_px(bx + 3, wy); put_px(bx + 8, wy); }
+        }
+    } else if (!strcmp(bg, "forest")) {
+        int k0 = (sc / 2) / 20;
+        for (int j = 0; j < 8; j++) {
+            int idx = k0 + j, bx = idx * 20 - sc / 2, h = 14 + (int)(hsh(idx) % 12);
+            for (int r = 0; r < h; r++) { int half = 5 * (h - r) / h; put_px(bx + 6 - half, GY - 1 - r); put_px(bx + 6 + half, GY - 1 - r); }
+            hl(bx + 1, bx + 11, GY - 1);
+        }
+    } else if (!strcmp(bg, "waves")) {
+        for (int x = 0; x < 128; x++) {
+            put_px(x, 36 + SIN16[posmod(x / 2 + sc / 3, 16)] / 3);
+            put_px(x, 46 + SIN16[posmod(x / 2 + sc / 2 + 5, 16)] / 3);
+        }
+    } else if (!strcmp(bg, "desert")) {
+        circle(100, 14, 6);
+        for (int x = 0; x < 128; x++) put_px(x, 48 - tri(x + sc / 3, 70, 9));
+    }
+}
+
+static void draw_ground(const char *style, int sc) {
+    hl(0, FW_OLED_W - 1, GY);
+    if (!strcmp(style, "dots")) {
+        for (int x = 0; x < 128; x++) if (posmod(x + sc, 8) == 0) { put_px(x, GY + 3); put_px(x + 4, GY + 6); }
+    } else if (!strcmp(style, "bricks")) {
+        hl(0, 127, GY + 3); hl(0, 127, GY + 7);
+        for (int x = 0; x < 128; x++) {
+            if (posmod(x + sc, 14) == 0) vl(x, GY + 1, GY + 2);
+            if (posmod(x + sc + 7, 14) == 0) vl(x, GY + 4, GY + 6);
+        }
+    } else if (!strcmp(style, "waves")) {
+        for (int x = 0; x < 128; x++) put_px(x, GY + 4 + SIN16[posmod(x / 2 + sc / 2, 16)] / 4);
+    } else if (!strcmp(style, "grass")) {
+        for (int x = 0; x < 128; x++) if (posmod(x + sc, 9) == 0) { put_px(x, GY - 1); put_px(x + 1, GY - 2); put_px(x + 2, GY - 1); }
+        hl(0, 127, GY + 4);
+    } else { hl(0, 127, GY + 4); }
+}
+
+/* One spike-like unit of width 8 and height h, in the obstacle style of the world. */
+static void unit(const char *skin, int sx, int h) {
+    const int by = GY - 1;
+    for (int r = 0; r < h; r++) {
+        const int y = by - r;
+        if (!strcmp(skin, "cacti")) {
+            hl(sx + 3, sx + 4, y);
+            if (r >= h / 3 && r <= (2 * h) / 3) put_px(sx, y);
+            if (r >= h / 2 && r <= (5 * h) / 6) put_px(sx + 7, y);
+            if (r == h / 3) hl(sx, sx + 3, y);
+            if (r == h / 2) hl(sx + 4, sx + 7, y);
+        } else if (!strcmp(skin, "trees")) {
+            if (r < 2) { hl(sx + 3, sx + 4, y); continue; }
+            int half = 4 * (h - r) / (h - 2);
+            put_px(sx + 4 - half, y); put_px(sx + 3 + half, y);
+            if (r == 2) hl(sx, sx + 7, y);
+            if (r == h - 1) hl(sx + 3, sx + 4, y);
+        } else if (!strcmp(skin, "crystals")) {
+            int tt = r < h / 2 ? r : h - 1 - r;
+            int half = 1 + 3 * tt / (h / 2);
+            hl(sx + 4 - half, sx + 3 + half, y);
+            if (tt == h / 4) clr_px(sx + 3, y);
+        } else if (!strcmp(skin, "blocks")) {
+            if (r == 0 || r == h - 1) hl(sx, sx + 7, y); else { put_px(sx, y); put_px(sx + 7, y); }
+            if (r == h / 2) { put_px(sx + 3, y); put_px(sx + 4, y); }
+        } else { /* spikes */
+            int half = 4 * (h - r) / h;
+            if (half < 1) half = 1;
+            hl(sx + 4 - half, sx + 3 + half, y);
+        }
+    }
+}
+
+static void blk(const char *skin, int x, int ytop, int w, int h) {
+    box(x, ytop, w, h);
+    for (int j = 1; j < h - 1; j++)
+        for (int i = 1; i < w - 1; i++) {
+            bool on;
+            if (!strcmp(skin, "cacti")) on = (i % 3 == 1 && j % 3 == 1);
+            else if (!strcmp(skin, "trees")) on = (j % 3 == 1);
+            else if (!strcmp(skin, "crystals")) on = ((i + j) % 6 == 0 || posmod(i - j, 6) == 0);
+            else if (!strcmp(skin, "blocks")) on = true;
+            else on = ((i + j) % 4 == 0);
+            if (on) put_px(x + i, ytop + j);
+        }
+}
+
+static void draw_obstacle(int kind, int sx) {
+    const char *k = g_gskin;
+    switch (kind) {
+    case 0: unit(k, sx, 8); break;
+    case 1: blk(k, sx, GY - 12, 12, 12); break;
+    case 2: unit(k, sx, 16); break;
+    case 3: clr_rect(sx, GY, 24, 8); vl(sx, GY, GY + 7); vl(sx + 23, GY, GY + 7); break;
+    case 4: unit(k, sx, 8); unit(k, sx + 12, 8); break;
+    case 5: blk(k, sx, GY - 32, 12, 8); for (int y = 3; y < GY - 32; y += 2) put_px(sx + 6, y); break;
+    case 6: unit(k, sx, 8); unit(k, sx + 13, 8); unit(k, sx + 26, 8); break;
+    case 7: blk(k, sx, GY - 20, 12, 20); break;
+    default: break;
+    }
+}
+
+static void draw_avatar(int x, int y, int v) {
+    for (int r = 0; r < 16; r++)
+        for (int c = 0; c < 16; c++)
+            if ((g_av[v][r] >> (15 - c)) & 1) { clr_px(x + c - 1, y + r); clr_px(x + c + 1, y + r); clr_px(x + c, y + r - 1); clr_px(x + c, y + r + 1); }
+    for (int r = 0; r < 16; r++)
+        for (int c = 0; c < 16; c++)
+            if ((g_av[v][r] >> (15 - c)) & 1) put_px(x + c, y + r);
+}
+
+/* The avatar is the creature itself, composed with what it is wearing and shrunk to 16x16. */
+static void game_make_avatars(void) {
+    static uint8_t save[FW_FB_BYTES];
+    static const struct { int frame; const char *expr; } V[4] = {{0, "happy"}, {1, "happy"}, {0, "excited"}, {0, "sad"}};
+    memcpy(save, g_fb, sizeof save);
+    for (int v = 0; v < 4; v++) {
+        memset(g_fb, 0, sizeof g_fb);
+        draw_creature_fx(g_species[0] ? g_species : "frog", V[v].expr, NULL, NULL, V[v].frame, 0, 0);
+        for (int r = 0; r < 16; r++) {
+            g_av[v][r] = 0;
+            for (int c = 0; c < 16; c++) {
+                int n = get_px(2 * c, 2 * r) + get_px(2 * c + 1, 2 * r) + get_px(2 * c, 2 * r + 1) + get_px(2 * c + 1, 2 * r + 1);
+                if (n >= 2) g_av[v][r] |= (uint16_t)(1u << (15 - c));
+            }
+        }
+    }
+    memcpy(g_fb, save, sizeof save);
+}
+
+static int game_unlocked(void) {
+    int n = 0;
+    while (n < FWR_LEVELS && g_cleared[n]) n++;
+    return n < FWR_LEVELS ? n + 1 : FWR_LEVELS;
+}
+
+static void game_overlay(const char *big, const char *small_txt) {
+    clr_rect(12, 10, 104, 38);
+    box(12, 10, 104, 38);
+    int n = (int)strlen(big);
+    if (n * 12 <= 96) draw_big((128 - n * 12) / 2, 15, big, 2); else draw_text((128 - n * 6) / 2, 18, big, 21);
+    draw_text((128 - (int)strlen(small_txt) * 6) / 2, 35, small_txt, 21);
+}
+
+static void game_start_level(void) {
+    if (!g_pack_ok) return;
+    game_make_avatars();
+    fwr_reset(&g_sim);
+    g_ready = 60; g_jbuf = 0; g_jump_req = 0;
+    g_gs = GS_PLAY; g_gs_t = now_ms();
+    g_game_active = true;
+}
+
+static void game_scene(const glevel_t *L, int sc, int h8, int variant, uint32_t t) {
+    draw_bg(L->bg, sc, t);
+    draw_ground(g_gground, sc);
+    for (int i = 0; i < L->lv.n; i++) {
+        int sx = L->lv.obs[i].x - sc;
+        if (sx > 130) break;
+        if (sx > -40) draw_obstacle(L->lv.obs[i].kind, sx);
+    }
+    draw_avatar(FWR_AVATAR_X, GY - 16 - (h8 >> 3), variant);
+    hl(0, FW_OLED_W * (sc > L->lv.length_px ? L->lv.length_px : sc) / L->lv.length_px - 1, 0); /* progress */
+    hl(0, FW_OLED_W * (sc > L->lv.length_px ? L->lv.length_px : sc) / L->lv.length_px - 1, 1);
+}
+
+static void game_render(uint32_t t) {
+    char line[40];
+    const glevel_t *L = &g_lv[g_gsel];
+    switch (g_gs) {
+    case GS_LOAD:
+        ui_header("RUNNER");
+        draw_text(10, 26, "creating your world", 21);
+        draw_text(52, 38, "...." + 4 - (int)((t / 300) % 5 > 4 ? 4 : (t / 300) % 5), 4);
+        ui_hint("BACK", t);
+        break;
+    case GS_ERR:
+        ui_header("RUNNER");
+        draw_wrapped(24, "Could not reach the cloud. Check wifi and try again", 21, 3);
+        ui_hint("BACK", t);
+        break;
+    case GS_TITLE: {
+        ui_header("RUNNER");
+        draw_wrapped(13, g_gtitle, 21, 2);
+        snprintf(line, sizeof line, "Screen %d/%d", g_gsel + 1, FWR_LEVELS);
+        draw_text(0, 31, line, 21);
+        draw_text(0, 40, L->name, 16);
+        snprintf(line, sizeof line, "best %d%%%s", g_best[g_gsel], g_cleared[g_gsel] ? " *" : "");
+        draw_text(0, 49, line, 14);
+        draw_avatar(104, 33 + ((t / 250) & 1), (int)((t / 150) & 1));
+        ui_hint("L/R pick  MID play", t);
+        break; }
+    case GS_PLAY: {
+        if (g_ready > 0) {
+            game_scene(L, 0, 0, 0, t);
+            snprintf(line, sizeof line, "%d", g_ready / 20 + 1);
+            draw_big(58, 14, line, 3);
+            g_ready--;
+            g_jump_req = 0;
+            break;
+        }
+        if (g_jump_req) { g_jbuf = 5; g_jump_req = 0; }
+        bool jump = false;
+        if (g_jbuf > 0) { if (fwr_on_ground(&g_sim)) { jump = true; g_jbuf = 0; play(T_JUMP); } else g_jbuf--; }
+        const fwr_outcome_t out = fwr_step(&g_sim, jump, &L->lv);
+        const int sc = g_sim.wx8 >> 3;
+        const int variant = out == FWR_DEAD ? 3 : (fwr_on_ground(&g_sim) ? (g_sim.frame / 3) & 1 : 2);
+        game_scene(L, sc, g_sim.h8, variant, t);
+        snprintf(line, sizeof line, "%d/%d", g_gsel + 1, FWR_LEVELS);
+        draw_text(104, 4, line, 5);
+        if (out == FWR_DEAD) {
+            g_gs = GS_DEAD; g_gs_t = t; g_game_active = false;
+            g_dead_pct = sc * 100 / L->lv.length_px; if (g_dead_pct > 99) g_dead_pct = 99;
+            if (g_dead_pct > g_best[g_gsel]) g_best[g_gsel] = (uint8_t)g_dead_pct;
+            play(T_ERROR);
+            push_req(R_RUNNER_RESULT, "0", NULL, g_gsel, g_dead_pct);
+        } else if (out == FWR_CLEARED) {
+            g_game_active = false; g_gs_t = t;
+            g_cleared[g_gsel] = true; g_best[g_gsel] = 100;
+            g_cel_end = t + 3500;
+            play(T_CELEB);
+            push_req(R_RUNNER_RESULT, "1", NULL, g_gsel, 100);
+            g_gs = game_unlocked() == FWR_LEVELS && g_cleared[FWR_LEVELS - 1] ? GS_ALL : GS_CLEAR;
+        }
+        break; }
+    case GS_DEAD:
+        game_scene(L, g_sim.wx8 >> 3, g_sim.h8, 3, t);
+        snprintf(line, sizeof line, "%d%% done", g_dead_pct);
+        game_overlay("OOPS!", line);
+        ui_hint("MID retry  BACK exit", t);
+        break;
+    case GS_CLEAR:
+        game_scene(L, g_sim.wx8 >> 3, g_sim.h8, (int)((t / 150) & 1), t);
+        game_overlay("CLEAR!", L->name);
+        ui_hint("MID next  BACK exit", t);
+        break;
+    case GS_ALL:
+        game_scene(L, g_sim.wx8 >> 3, g_sim.h8, (int)((t / 150) & 1), t);
+        game_overlay("YOU DID IT!", "course complete");
+        ui_hint("BACK", t);
+        break;
+    }
+}
+
+static void ui_header(const char *t) {
+    int n = (int)strlen(t);
+    draw_text((128 - n * 6) / 2, 0, t, 21);
+    for (int x = 0; x < 128; x++) put_px(x, 9);
+}
+static void ui_hint(const char *h, uint32_t t) {
+    if (g_msg_until > t) draw_text(0, 56, g_msg, 21); else draw_text(0, 56, h, 21);
+}
+static void ui_line(int row, bool sel, const char *txt) {
+    draw_text(0, 12 + row * 9, sel ? ">" : " ", 1);
+    draw_text(8, 12 + row * 9, txt, 19);
+}
+static uint32_t g_q_wait_until;
+static void draw_big(int x, int y, const char *s, int sc) {
+    for (; *s; s++) {
+        char c = *s;
+        if (c < 0x20 || c > 0x7E) c = '?';
+        const unsigned char *g = FONT5X7[c - 0x20];
+        for (int col = 0; col < 5; col++)
+            for (int row = 0; row < 7; row++)
+                if (g[col] & (1u << row))
+                    for (int dx = 0; dx < sc; dx++) for (int dy = 0; dy < sc; dy++) put_px(x + col * sc + dx, y + row * sc + dy);
+        x += 6 * sc;
+    }
+}
+static const char *MENU_ITEMS[5] = {"Outfit", "Quests", "Game", "Friends", "Me"};
+
+static bool quest_my_turn(const quest_t *q, const char **sym) {
+    for (int i = 0; i < q->clue_n; i++)
+        if (q->clue_step[i] == q->next_step) { if (sym) *sym = q->clue_sym[i]; return true; }
+    return false;
+}
+
+static void render_ui(uint32_t t) {
+    char line[48];
+    switch (g_ui) {
+    case UI_MENU:
+        ui_header("MENU");
+        for (int i = 0; i < 5; i++) ui_line(i, i == g_sel, MENU_ITEMS[i]);
+        ui_hint("L/R move  MID ok  BACK", t);
+        break;
+    case UI_OUTFIT: {
+        ui_header("OUTFIT");
+        if (g_inv_n == 0) { draw_wrapped(26, "Nothing yet. Collect items at the event", 21, 3); ui_hint("BACK", t); break; }
+        const char *id = g_inv[g_sel];
+        int slot = fw_slot_of_item(id);
+        g_prev_slot = slot; strlcpy(g_prev_item, id, sizeof g_prev_item);
+        draw_creature(g_species[0] ? g_species : "frog", "happy", NULL, (int)(t / 900), 48, 11);
+        g_prev_slot = -1;
+        bool worn = slot >= 0 && !strcmp(g_outfit[slot], id);
+        snprintf(line, sizeof line, "%d/%d", g_sel + 1, g_inv_n);
+        draw_text(0, 12, line, 6);
+        if (worn) draw_text(0, 22, "WORN", 4);
+        draw_text(0, 47, id, 21);
+        ui_hint(worn ? "L/R  MID take off" : "L/R browse  MID wear", t);
+        break; }
+    case UI_QUESTS:
+        ui_header("QUESTS");
+        if (g_q_n == 0) { draw_wrapped(24, "No quests yet. Meet a friend and say hi", 21, 3); ui_hint("BACK", t); break; }
+        for (int i = 0; i < g_q_n && i < 4; i++) {
+            snprintf(line, sizeof line, "%s%s", g_q[i].state == 0 ? "? " : "", g_q[i].title);
+            ui_line(i, i == g_q_sel, line);
+        }
+        ui_hint("L/R move  MID open", t);
+        break;
+    case UI_QUEST: {
+        quest_t *q = &g_q[g_q_sel];
+        ui_header("QUEST");
+        draw_text(0, 12, q->title, 21);
+        if (q->state == 0 && q->my_dec < 0) {
+            draw_wrapped(26, "Accept this quest with your friend?", 21, 2);
+            ui_hint("MID yes  LEFT no", t);
+        } else if (q->state == 0) {
+            draw_wrapped(30, q->my_dec ? "Waiting for your friend..." : "You said no.", 21, 2);
+            ui_hint("BACK", t);
+        } else if (q->state == 1 && !strcmp(q->tpl, "beat-match")) {
+            snprintf(line, sizeof line, "Taps %d/%d", g_taps, q->steps);
+            draw_text(0, 26, line, 21);
+            draw_wrapped(38, "Tap MIDDLE together with your friend", 21, 2);
+            ui_hint("hold BACK to leave", t);
+        } else if (q->state == 1) {
+            const char *sym = NULL;
+            bool mine = quest_my_turn(q, &sym);
+            snprintf(line, sizeof line, "Step %d of %d", q->next_step + 1, q->steps);
+            draw_text((128 - (int)strlen(line) * 6) / 2, 22, line, 21);
+            if (t < g_q_wait_until) {
+                draw_text(34, 36, "sending...", 10);
+            } else if (mine) {
+                char up[10]; int k = 0;
+                for (; sym && sym[k] && k < 8; k++) up[k] = (char)toupper((unsigned char)sym[k]);
+                up[k] = 0;
+                draw_big((128 - k * 12) / 2, 31, up, 2);
+                draw_text(22, 47, "press this button", 17);
+            } else {
+                draw_text(22, 34, "Your friend plays", 17);
+                draw_text(52, 44, "..." + 3 - (int)((t / 400) % 4 > 3 ? 3 : (t / 400) % 4), 3);
+            }
+            ui_hint("hold BACK to leave", t);
+        } else {
+            draw_wrapped(30, "This quest is over", 21, 2);
+            ui_hint("BACK", t);
+        }
+        break; }
+    case UI_FRIENDS:
+        ui_header("FRIENDS");
+        if (g_fr_n == 0) { draw_wrapped(24, "No friends yet. Bring your badge close to another", 21, 3); ui_hint("BACK", t); break; }
+        for (int i = 0; i < g_fr_n && i < 4; i++) ui_line(i, false, g_friends[(g_sel / 4) * 4 + i < g_fr_n ? (g_sel / 4) * 4 + i : i]);
+        snprintf(line, sizeof line, "%d friend(s)", g_fr_n);
+        ui_hint(line, t);
+        break;
+    case UI_GAME:
+        game_render(t);
+        break;
+    case UI_ME:
+        ui_header("ME");
+        snprintf(line, sizeof line, "%s", g_cfg.name[0] ? g_cfg.name : "(unnamed)"); draw_text(0, 13, line, 21);
+        snprintf(line, sizeof line, "%s / %s", g_species, g_pers); draw_text(0, 23, line, 21);
+        snprintf(line, sizeof line, "S/N %s", g_serial); draw_text(0, 33, line, 21);
+        snprintf(line, sizeof line, "wifi %s", net_up() ? "on" : "off"); draw_text(0, 43, line, 21);
+        ui_hint("BACK", t);
+        break;
+    default: break;
+    }
+}
+
+static void push_req(req_kind_t k, const char *a, const char *b, int n, int64_t tt) {
+    req_t r = {.kind = k, .n = n, .t = tt};
+    strlcpy(r.a, a ? a : "", sizeof r.a);
+    strlcpy(r.b, b ? b : "", sizeof r.b);
+    xQueueSend(g_reqq, &r, 0);
+}
+static void toast(const char *m, uint32_t ms) { strlcpy(g_msg, m, sizeof g_msg); g_msg_until = now_ms() + ms; }
+
+/* Button semantics per screen. Called with g_mx held. */
+static void ui_handle(btn_ev_t e) {
+    if (g_aw_active) return;
+    uint32_t t = now_ms();
+    g_ui_last = t;
+    const int b = e.btn;
+    switch (g_ui) {
+    case UI_HOME:
+        if (b == B_MIDDLE && !e.lng && (g_awakened || g_demo_mode)) { g_ui = UI_MENU; g_sel = 0; push_req(R_REFRESH, NULL, NULL, 0, 0); }
+        else if (g_awakened || g_demo_mode) {
+            /* LEFT dances, RIGHT waves, BACK takes a nap (press again to wake). Each also reports the interaction. */
+            static const char *NAME[3] = {"dance", "wave_at_nearby", "sleep"};
+            static const char *PROP[3] = {NULL, NULL, "prop-nightcap"};
+            static const uint32_t DUR[3] = {8000, 6000, 15000};
+            int k = b == B_LEFT ? 0 : b == B_RIGHT ? 1 : 2;
+            bool sleeping = g_act_end > t && !strcmp(g_act, "sleep");
+            if (k == 2 && sleeping) { g_act_end = 0; strlcpy(g_expr, "happy", sizeof g_expr); g_expr_until = t + 1500; }
+            else {
+                strlcpy(g_act, NAME[k], sizeof g_act);
+                strlcpy(g_prop, PROP[k] ? PROP[k] : "", sizeof g_prop);
+                g_act_start = t; g_act_end = t + DUR[k];
+                g_expr_until = 0; strlcpy(g_expr, "neutral", sizeof g_expr);
+                if (k == 0) play(T_CELEB); else if (k == 1) play(T_HELLO);
+                int code = 100 + k;
+                xQueueSend(g_evq, &code, 0);
+            }
+            xQueueSend(g_evq, &b, 0);
+        }
+        break;
+    case UI_MENU:
+        if (b == B_BACK) g_ui = UI_HOME;
+        else if (b == B_LEFT) g_sel = (g_sel + 4) % 5;
+        else if (b == B_RIGHT) g_sel = (g_sel + 1) % 5;
+        else if (b == B_MIDDLE) {
+            int pick = g_sel;
+            g_ui = pick == 0 ? UI_OUTFIT : pick == 1 ? UI_QUESTS : pick == 2 ? UI_GAME : pick == 3 ? UI_FRIENDS : UI_ME;
+            g_sel = 0; g_q_sel = 0;
+            if (g_ui == UI_GAME) { g_gs = GS_LOAD; g_gs_t = now_ms(); push_req(R_RUNNER_OPEN, NULL, NULL, 0, 0); }
+            else push_req(R_REFRESH, NULL, NULL, 0, 0);
+        }
+        break;
+    case UI_OUTFIT:
+        if (b == B_BACK) { g_ui = UI_MENU; g_sel = 0; }
+        else if (g_inv_n) {
+            if (b == B_LEFT) g_sel = (g_sel + g_inv_n - 1) % g_inv_n;
+            else if (b == B_RIGHT) g_sel = (g_sel + 1) % g_inv_n;
+            else if (b == B_MIDDLE) {
+                int slot = fw_slot_of_item(g_inv[g_sel]);
+                if (slot >= 0 && !strcmp(g_outfit[slot], g_inv[g_sel])) { /* already worn: take it off */
+                    push_req(R_UNEQUIP, SLOTS[slot], NULL, 0, 0);
+                    g_outfit[slot][0] = 0;
+                    save_outfit();
+                    toast("taking it off...", 3000);
+                } else { push_req(R_EQUIP, g_inv[g_sel], NULL, 0, 0); toast("equipping...", 3000); }
+            }
+        }
+        break;
+    case UI_QUESTS:
+        if (b == B_BACK) { g_ui = UI_MENU; g_sel = 1; }
+        else if (g_q_n) {
+            if (b == B_LEFT) g_q_sel = (g_q_sel + g_q_n - 1) % g_q_n;
+            else if (b == B_RIGHT) g_q_sel = (g_q_sel + 1) % g_q_n;
+            else if (b == B_MIDDLE) { g_ui = UI_QUEST; g_taps = 0; }
+        }
+        break;
+    case UI_QUEST: {
+        quest_t *q = &g_q[g_q_sel];
+        if (q->state == 1) {
+            if (b == B_BACK && e.lng) { g_ui = UI_QUESTS; break; } /* BACK is also a game symbol: hold to leave */
+            if (e.lng) break;
+            if (!strcmp(q->tpl, "beat-match")) {
+                if (b == B_MIDDLE) { push_req(R_TAP, q->id, NULL, g_taps, (int64_t)t + g_off_ms); g_taps++; play(T_CHIRP); }
+            } else {
+                static const char *SYM[B_COUNT] = {"back", "left", "middle", "right"};
+                if (t < g_q_wait_until) break; /* a request is already in flight */
+                if (quest_my_turn(q, NULL)) { push_req(R_SUBMIT, q->id, SYM[b], q->next_step, 0); g_q_wait_until = t + 4000; }
+                else toast("wait for your friend", 1500);
+            }
+        } else if (q->state == 0 && q->my_dec < 0) {
+            if (b == B_MIDDLE) { push_req(R_DECIDE, q->id, NULL, 1, 0); toast("accepted!", 2500); q->my_dec = 1; }
+            else if (b == B_LEFT) { push_req(R_DECIDE, q->id, NULL, 0, 0); toast("declined", 2500); q->my_dec = 0; }
+            else if (b == B_BACK) g_ui = UI_QUESTS;
+        } else if (b == B_BACK) g_ui = UI_QUESTS;
+        break; }
+    case UI_GAME:
+        switch (g_gs) {
+        case GS_LOAD:
+        case GS_ERR:
+            if (b == B_BACK) { g_ui = UI_MENU; g_sel = 2; }
+            break;
+        case GS_TITLE:
+            if (b == B_BACK) { g_ui = UI_MENU; g_sel = 2; }
+            else if (b == B_LEFT) g_gsel = (g_gsel + game_unlocked() - 1) % game_unlocked();
+            else if (b == B_RIGHT) g_gsel = (g_gsel + 1) % game_unlocked();
+            else if (b == B_MIDDLE) game_start_level();
+            break;
+        case GS_PLAY:
+            /* every button jumps (handled at press time); holding BACK leaves the run */
+            if (b == B_BACK && e.lng) {
+                int pct = (g_sim.wx8 >> 3) * 100 / g_lv[g_gsel].lv.length_px;
+                g_game_active = false; g_gs = GS_TITLE;
+                push_req(R_RUNNER_RESULT, "0", NULL, g_gsel, pct > 99 ? 99 : pct);
+            }
+            break;
+        case GS_DEAD:
+        case GS_CLEAR:
+        case GS_ALL:
+            if (t - g_gs_t < 700) break; /* do not retry by accident */
+            if (b == B_BACK) { g_gs = GS_TITLE; g_game_active = false; if (g_gsel < FWR_LEVELS - 1 && g_cleared[g_gsel]) g_gsel++; }
+            else if (g_gs == GS_ALL) g_gs = GS_TITLE;
+            else {
+                if (g_gs == GS_CLEAR && g_gsel < FWR_LEVELS - 1) g_gsel++;
+                game_start_level();
+            }
+            break;
+        }
+        break;
+    case UI_FRIENDS:
+        if (b == B_BACK) { g_ui = UI_MENU; g_sel = 3; }
+        break;
+    case UI_ME:
+        if (b == B_BACK) { g_ui = UI_MENU; g_sel = 4; }
+        break;
+    }
+}
+
+static void ui_task(void *a) {
+    (void)a;
+    btn_ev_t e;
+    for (;;)
+        if (xQueueReceive(g_btnq, &e, portMAX_DELAY) == pdTRUE) { LOCK(); ui_handle(e); UNLOCK(); }
 }
 
 static void render_task(void *a) {
     (void)a;
     uint32_t next_local = now_ms() + 5000;
+    TickType_t last_wake = xTaskGetTickCount();
     for (;;) {
         uint32_t t = now_ms();
         LOCK();
         uint32_t idle = (t - g_last_input) / 1000;
+        const bool playing = g_ui == UI_GAME && g_gs == GS_PLAY;
+        if (g_ui != UI_HOME && !playing && t - g_ui_last > 30000) { g_ui = UI_HOME; g_game_active = false; } /* menus time out */
         fw_power_t pw = fw_power_state(&g_pol, idle, -1);
-        if (g_aw_active || g_cel_end > t) pw = FW_POWER_ACTIVE;
+        if (g_aw_active || g_cel_end > t || playing) pw = FW_POWER_ACTIVE;
         if (pw != g_power) {
             g_power = pw;
             if (g_oled_ok) { oled_power(pw != FW_POWER_OFF); oled_contrast(pw == FW_POWER_DIM ? 0x10 : 0xCF); }
@@ -407,7 +1026,7 @@ static void render_task(void *a) {
         if (g_power != FW_POWER_OFF) { render_frame(t); if (g_oled_ok) oled_show(g_fb); }
         else led_update(t, false, false);
         UNLOCK();
-        vTaskDelay(pdMS_TO_TICKS(100));
+        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(playing ? 40 : 100));
     }
 }
 
@@ -415,23 +1034,30 @@ static void render_task(void *a) {
 static void input_task(void *a) {
     (void)a;
     int stable[B_COUNT], cnt[B_COUNT];
-    for (int i = 0; i < B_COUNT; i++) { gpio_config_t g = {.pin_bit_mask = 1ULL << BPIN[i], .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE}; gpio_config(&g); stable[i] = 1; cnt[i] = 0; }
+    uint32_t down_at[B_COUNT];
+    bool swallow[B_COUNT] = {0};
+    for (int i = 0; i < B_COUNT; i++) { gpio_config_t g = {.pin_bit_mask = 1ULL << BPIN[i], .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE}; gpio_config(&g); stable[i] = 1; cnt[i] = 0; down_at[i] = 0; }
     for (;;) {
         for (int i = 0; i < B_COUNT; i++) {
             int v = gpio_get_level(BPIN[i]);
-            if (v != stable[i]) {
-                if (++cnt[i] >= 3) {
-                    stable[i] = v; cnt[i] = 0;
-                    if (v == 0) { /* press */
-                        LOCK();
-                        bool was_off = g_power == FW_POWER_OFF;
-                        g_last_input = now_ms();
-                        if (!was_off && !g_aw_active) { strlcpy(g_expr, "happy", sizeof g_expr); g_expr_until = now_ms() + 1500; play(T_CHIRP); }
-                        UNLOCK();
-                        if (!was_off) { int b = i; xQueueSend(g_btnq, &b, 0); }
-                    }
-                }
-            } else cnt[i] = 0;
+            if (v == stable[i]) { cnt[i] = 0; continue; }
+            if (++cnt[i] < 3) continue;
+            stable[i] = v; cnt[i] = 0;
+            uint32_t t = now_ms();
+            if (v == 0) { /* press */
+                down_at[i] = t;
+                if (g_game_active) g_jump_req = g_jump_req + 1; /* before taking the lock: lowest latency */
+                LOCK();
+                if (g_power == FW_POWER_OFF) swallow[i] = true; /* the press that wakes the screen does nothing else */
+                else if (!g_aw_active) { if (g_ui != UI_HOME && !g_game_active) play(T_CHIRP); }
+                g_last_input = t;
+                UNLOCK();
+            } else { /* release: long press = held 700 ms or more */
+                LOCK(); g_last_input = t; UNLOCK();
+                if (swallow[i]) { swallow[i] = false; continue; }
+                btn_ev_t e = {i, t - down_at[i] >= 700};
+                xQueueSend(g_btnq, &e, 0);
+            }
         }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
@@ -473,11 +1099,150 @@ static void sync_state(void) {
         cJSON_ArrayForEach(it, eq) if (cJSON_IsString(it)) set_outfit_slot(it->string, it->valuestring);
         save_outfit();
     }
+    const char *sn = cJSON_GetStringValue(cJSON_GetObjectItem(j, "serial_number"));
+    const char *pe = cJSON_GetStringValue(cJSON_GetObjectItem(j, "personality"));
+    if (sn) strlcpy(g_serial, sn, sizeof g_serial);
+    if (pe) strlcpy(g_pers, pe, sizeof g_pers);
+    g_inv_n = 0;
+    cJSON *it2;
+    cJSON_ArrayForEach(it2, cJSON_GetObjectItem(j, "inventory")) if (cJSON_IsString(it2) && g_inv_n < 16) strlcpy(g_inv[g_inv_n++], it2->valuestring, sizeof g_inv[0]);
+    if (g_sel >= g_inv_n && g_ui == UI_OUTFIT) g_sel = 0;
+    g_fr_n = 0;
+    cJSON_ArrayForEach(it2, cJSON_GetObjectItem(j, "friends")) {
+        const char *fn = cJSON_GetStringValue(cJSON_GetObjectItem(it2, "name"));
+        if (fn && g_fr_n < 8) strlcpy(g_friends[g_fr_n++], fn, sizeof g_friends[0]);
+    }
+    {
+        int keep = g_q_n ? g_q_sel : 0; (void)keep;
+        g_q_n = 0;
+        cJSON_ArrayForEach(it2, cJSON_GetObjectItem(j, "quests")) {
+            if (g_q_n >= 4) break;
+            quest_t *q = &g_q[g_q_n];
+            memset(q, 0, sizeof *q);
+            strlcpy(q->id, cJSON_GetStringValue(cJSON_GetObjectItem(it2, "quest_id")) ?: "", sizeof q->id);
+            strlcpy(q->title, cJSON_GetStringValue(cJSON_GetObjectItem(it2, "title")) ?: "Quest", sizeof q->title);
+            strlcpy(q->tpl, cJSON_GetStringValue(cJSON_GetObjectItem(it2, "template")) ?: "", sizeof q->tpl);
+            const char *qs = cJSON_GetStringValue(cJSON_GetObjectItem(it2, "state")) ?: "";
+            q->state = !strcmp(qs, "proposed") ? 0 : !strcmp(qs, "active") ? 1 : 2;
+            const char *md = cJSON_GetStringValue(cJSON_GetObjectItem(it2, "my_decision"));
+            q->my_dec = !md ? -1 : !strcmp(md, "accepted") ? 1 : 0;
+            cJSON *ns = cJSON_GetObjectItem(it2, "next_step"), *st = cJSON_GetObjectItem(it2, "steps");
+            q->next_step = ns ? (int)ns->valuedouble : 0;
+            q->steps = st ? (int)st->valuedouble : 0;
+            cJSON *cl;
+            cJSON_ArrayForEach(cl, cJSON_GetObjectItem(it2, "clue")) {
+                cJSON *si = cJSON_GetArrayItem(cl, 0), *sy = cJSON_GetArrayItem(cl, 1);
+                if (si && cJSON_IsString(sy) && q->clue_n < 8) { q->clue_step[q->clue_n] = (uint8_t)si->valuedouble; strlcpy(q->clue_sym[q->clue_n], sy->valuestring, 8); q->clue_n++; }
+            }
+            g_q_n++;
+        }
+        if (g_q_sel >= g_q_n) g_q_sel = 0;
+        if (g_ui == UI_QUEST && g_q_n == 0) g_ui = UI_QUESTS;
+    }
     cJSON *aw = cJSON_GetObjectItem(j, "awakened");
     if (cJSON_IsTrue(aw) && !g_awakened) { g_awakened = true; cfg_set_awakened(true); } /* creature already awake: do not replay */
     UNLOCK();
     cJSON_Delete(j);
     ESP_LOGI(TAG, "state synced: species=%s awakened=%d", g_species, g_awakened);
+}
+
+static bool parse_pack(cJSON *pack) {
+    cJSON *lvs = cJSON_GetObjectItem(pack, "levels");
+    if (!cJSON_IsArray(lvs) || cJSON_GetArraySize(lvs) < FWR_LEVELS) return false;
+    static glevel_t tmp[FWR_LEVELS];
+    for (int i = 0; i < FWR_LEVELS; i++) {
+        cJSON *l = cJSON_GetArrayItem(lvs, i);
+        cJSON *sp = cJSON_GetObjectItem(l, "speed"), *len = cJSON_GetObjectItem(l, "length"), *obs = cJSON_GetObjectItem(l, "obs");
+        if (!sp || !len || !cJSON_IsArray(obs) || sp->valueint <= 0 || len->valueint <= 0) return false;
+        memset(&tmp[i], 0, sizeof tmp[i]);
+        strlcpy(tmp[i].name, cJSON_GetStringValue(cJSON_GetObjectItem(l, "name")) ?: "?", sizeof tmp[i].name);
+        strlcpy(tmp[i].bg, cJSON_GetStringValue(cJSON_GetObjectItem(l, "bg")) ?: "stars", sizeof tmp[i].bg);
+        tmp[i].lv.speed8 = sp->valueint;
+        tmp[i].lv.length_px = len->valueint;
+        cJSON *o;
+        cJSON_ArrayForEach(o, obs) {
+            cJSON *x = cJSON_GetArrayItem(o, 0), *k = cJSON_GetArrayItem(o, 1);
+            if (x && k && tmp[i].lv.n < FWR_MAX_OBS) { tmp[i].lv.obs[tmp[i].lv.n].x = (int16_t)x->valueint; tmp[i].lv.obs[tmp[i].lv.n].kind = (uint8_t)k->valueint; tmp[i].lv.n++; }
+        }
+    }
+    LOCK();
+    memcpy(g_lv, tmp, sizeof g_lv);
+    strlcpy(g_gtitle, cJSON_GetStringValue(cJSON_GetObjectItem(pack, "title")) ?: "Runner", sizeof g_gtitle);
+    strlcpy(g_gstory, cJSON_GetStringValue(cJSON_GetObjectItem(pack, "story")) ?: "", sizeof g_gstory);
+    strlcpy(g_gskin, cJSON_GetStringValue(cJSON_GetObjectItem(pack, "skin")) ?: "spikes", sizeof g_gskin);
+    strlcpy(g_gground, cJSON_GetStringValue(cJSON_GetObjectItem(pack, "ground")) ?: "flat", sizeof g_gground);
+    cJSON *cl = cJSON_GetObjectItem(pack, "cleared"), *bp = cJSON_GetObjectItem(pack, "best_pct");
+    for (int i = 0; i < FWR_LEVELS; i++) {
+        cJSON *c = cJSON_GetArrayItem(cl, i), *b = cJSON_GetArrayItem(bp, i);
+        g_cleared[i] = c && cJSON_IsTrue(c);
+        g_best[i] = b ? (uint8_t)b->valueint : 0;
+    }
+    g_pack_ok = true;
+    g_gsel = game_unlocked() - 1;
+    game_make_avatars();
+    UNLOCK();
+    return true;
+}
+
+static void handle_req(const req_t *r) {
+    char path[160], body[160], out[240];
+    int st = -1;
+    switch (r->kind) {
+    case R_REFRESH: sync_state(); g_refresh_at = now_ms(); return;
+    case R_UNEQUIP:
+        snprintf(path, sizeof path, "/api/device/%s/unequip", g_cfg.id);
+        snprintf(body, sizeof body, "{\"slot\":\"%s\"}", r->a);
+        st = net_request("POST", path, body, g_rx, sizeof g_rx);
+        LOCK(); toast(st == 200 ? "outfit removed" : st == 403 ? "locked right now" : "could not remove", 2500); UNLOCK();
+        break;
+    case R_RUNNER_OPEN: {
+        snprintf(path, sizeof path, "/api/device/%s/runner/open", g_cfg.id);
+        st = net_request("POST", path, "{}", g_rx, sizeof g_rx);
+        bool ok = false;
+        if (st == 200) {
+            cJSON *j = cJSON_Parse(g_rx);
+            if (j) { ok = parse_pack(cJSON_GetObjectItem(j, "pack")); cJSON_Delete(j); }
+        }
+        LOCK();
+        if (g_ui == UI_GAME && g_gs == GS_LOAD) g_gs = (ok || g_pack_ok) ? GS_TITLE : GS_ERR; /* a pack from an earlier visit still works offline */
+        UNLOCK();
+        ESP_LOGI(TAG, "runner open -> %d ok=%d", st, ok);
+        return;
+    }
+    case R_RUNNER_RESULT: {
+        snprintf(path, sizeof path, "/api/device/%s/runner/result", g_cfg.id);
+        snprintf(body, sizeof body, "{\"level\":%d,\"cleared\":%s,\"progress\":%d}", r->n, r->a[0] == '1' ? "true" : "false", (int)r->t);
+        st = net_request("POST", path, body, g_rx, sizeof g_rx);
+        ESP_LOGI(TAG, "runner result level=%d cleared=%s -> %d", r->n, r->a, st);
+        return;
+    }
+    case R_EQUIP:
+        snprintf(path, sizeof path, "/api/device/%s/equip", g_cfg.id);
+        snprintf(body, sizeof body, "{\"item_id\":\"%s\"}", r->a);
+        st = net_request("POST", path, body, g_rx, sizeof g_rx);
+        LOCK(); toast(st == 200 ? "outfit changed!" : st == 403 ? "locked right now" : "could not equip", 2500); UNLOCK();
+        break;
+    case R_DECIDE:
+        snprintf(path, sizeof path, "/api/device/%s/quest/%s/decide", g_cfg.id, r->a);
+        snprintf(body, sizeof body, "{\"accept\":%s,\"reason\":\"button\"}", r->n ? "true" : "false");
+        st = net_request("POST", path, body, g_rx, sizeof g_rx);
+        if (st != 200) { LOCK(); toast("could not send", 2500); UNLOCK(); }
+        break;
+    case R_SUBMIT:
+        snprintf(path, sizeof path, "/api/device/%s/quest/%s/submit", g_cfg.id, r->a);
+        snprintf(body, sizeof body, "{\"step\":%d,\"symbol\":\"%s\"}", r->n, r->b);
+        st = net_request("POST", path, body, g_rx, sizeof g_rx);
+        LOCK(); toast(st == 200 ? "sent!" : "could not send", 1800); g_q_wait_until = 0; UNLOCK();
+        break;
+    case R_TAP:
+        snprintf(path, sizeof path, "/api/device/%s/quest/%s/submit", g_cfg.id, r->a);
+        snprintf(body, sizeof body, "{\"step\":%d,\"tap_ms\":%lld}", r->n, (long long)r->t);
+        st = net_request("POST", path, body, g_rx, sizeof g_rx);
+        break;
+    }
+    (void)out;
+    sync_state(); /* show the new quest or outfit state right away */
+    g_refresh_at = now_ms();
 }
 
 static void net_task(void *a) {
@@ -487,9 +1252,22 @@ static void net_task(void *a) {
     bool synced = false;
     for (;;) {
         if (!net_up()) { vTaskDelay(pdMS_TO_TICKS(500)); synced = false; continue; }
+        if (g_ui == UI_GAME && g_gs == GS_PLAY) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
         if (!synced) { sync_state(); synced = true; }
         int b;
-        while (xQueueReceive(g_btnq, &b, 0) == pdTRUE) { char p[48]; snprintf(p, sizeof p, "{\"button\":\"%s\"}", BNAME[b]); post_event("BUTTON_PRESSED", p); }
+        while (xQueueReceive(g_evq, &b, 0) == pdTRUE) {
+            if (b >= 100) {
+                static const char *AN[3] = {"dance", "wave_at_nearby", "sleep"};
+                static const int AD[3] = {8, 6, 15};
+                char pl[80];
+                snprintf(pl, sizeof pl, "{\"activity\":\"%s\",\"duration_s\":%d}", AN[(b - 100) % 3], AD[(b - 100) % 3]);
+                post_event("ACTIVITY_STARTED", pl);
+                continue;
+            }
+            char p[48]; snprintf(p, sizeof p, "{\"button\":\"%s\"}", BNAME[b]); post_event("BUTTON_PRESSED", p); }
+        req_t r;
+        while (xQueueReceive(g_reqq, &r, 0) == pdTRUE) handle_req(&r);
+        if (g_ui == UI_QUEST || g_ui == UI_QUESTS) { if (now_ms() - g_refresh_at > 1500) { sync_state(); g_refresh_at = now_ms(); } }
         if (now_ms() - last_hb > 30000 || !last_hb) { post_event("HEARTBEAT", "{}"); last_hb = now_ms(); }
         char path[112];
         snprintf(path, sizeof path, "/api/device/%s/commands?after=%llu", g_cfg.id, (unsigned long long)after);
@@ -522,7 +1300,7 @@ static void net_task(void *a) {
                 }
             }
         } else if (st == 401) ESP_LOGE(TAG, "device token rejected (401). Check `set token` / `set id`");
-        vTaskDelay(pdMS_TO_TICKS(g_power == FW_POWER_ACTIVE ? 1000 : 5000));
+        vTaskDelay(pdMS_TO_TICKS(g_ui != UI_HOME ? 200 : g_power == FW_POWER_ACTIVE ? 1000 : 5000));
     }
 }
 
@@ -592,7 +1370,9 @@ void app_main(void) {
     usb_serial_jtag_driver_install(&uc);
     cfg_load();
     g_mx = xSemaphoreCreateMutex();
-    g_btnq = xQueueCreate(8, sizeof(int));
+    g_btnq = xQueueCreate(8, sizeof(btn_ev_t));
+    g_evq = xQueueCreate(8, sizeof(int));
+    g_reqq = xQueueCreate(6, sizeof(req_t));
     g_soundq = xQueueCreate(4, sizeof(const note_t *));
     fw_policy_default(&g_pol);
     g_awakened = g_cfg.awakened;
@@ -612,6 +1392,7 @@ void app_main(void) {
     xTaskCreate(sound_task, "sound", 3072, NULL, 3, NULL);
     xTaskCreate(input_task, "input", 3072, NULL, 6, NULL);
     xTaskCreate(console_task, "console", 4096, NULL, 2, NULL);
+    xTaskCreate(ui_task, "ui", 4096, NULL, 5, NULL);
     xTaskCreate(render_task, "render", 6144, NULL, 5, NULL);
     if (cfg_ready()) {
         net_wifi_start();

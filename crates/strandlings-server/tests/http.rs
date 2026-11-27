@@ -352,3 +352,97 @@ async fn state_survives_a_restart() {
     assert!(e.get("byte-001").unwrap().awakened_at.is_some());
     assert!(strandlings_server::state::ct_eq(&e.get("byte-001").unwrap().device_token_hash, &world.strandlings["byte-001"].device_token_hash), "device auth survives restarts");
 }
+
+#[tokio::test]
+async fn runner_world_is_created_once_progress_unlocks_in_order_and_the_owner_can_change_the_theme() {
+    let a = app();
+    let (bt, ot) = a.register("byte-001", "curious").await;
+    let (st, _) = a.device("byte-001", &bt, Method::POST, "/runner/open", None).await;
+    assert_ne!(st, StatusCode::OK, "a creature that has not hatched has no runner world yet");
+    a.device("byte-001", &bt, Method::POST, "/activate", None).await;
+
+    let (s, v) = a.device("byte-001", &bt, Method::POST, "/runner/open", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["created"], json!(true));
+    let title = v["pack"]["title"].clone();
+    assert_eq!(v["pack"]["levels"].as_array().unwrap().len(), 5);
+    assert_eq!(v["pack"]["cleared"], json!([false, false, false, false, false]));
+    let speeds: Vec<i64> = v["pack"]["levels"].as_array().unwrap().iter().map(|l| l["speed"].as_i64().unwrap()).collect();
+    assert!(speeds.windows(2).all(|w| w[1] > w[0]), "speed rises: {speeds:?}");
+    let (_, again) = a.device("byte-001", &bt, Method::POST, "/runner/open", None).await;
+    assert_eq!((again["created"].clone(), again["pack"]["title"].clone()), (json!(false), title), "the world is created once");
+
+    // progress: screen 2 is locked until screen 1 is cleared; a badge cannot report someone else's run
+    let (s, _) = a.device("byte-001", &bt, Method::POST, "/runner/result", Some(json!({"level": 1, "cleared": true}))).await;
+    assert_ne!(s, StatusCode::OK);
+    let (s, r) = a.device("byte-001", &bt, Method::POST, "/runner/result", Some(json!({"level": 0, "cleared": false, "progress": 55}))).await;
+    assert_eq!((s, r["best_pct"][0].clone()), (StatusCode::OK, json!(55)), "{r}");
+    let (_, r) = a.device("byte-001", &bt, Method::POST, "/runner/result", Some(json!({"level": 0, "cleared": true}))).await;
+    assert_eq!(r["cleared"][0], json!(true));
+    assert!(r["achievements"].as_array().unwrap().contains(&json!("first-dash")), "{r}");
+    let k = a.register("kern-001", "sarcastic").await;
+    let (s, _) = a.device("byte-001", &k.0, Method::POST, "/runner/result", Some(json!({"level": 1, "cleared": true}))).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+
+    // the owner tells the world what they like: new theme, progress is kept
+    let (s, t) = a.owner("byte-001", &ot, Method::POST, "/runner", Some(json!({"tastes": "I love space and stars"}))).await;
+    assert_eq!(s, StatusCode::OK, "{t}");
+    assert_eq!((t["skin"].clone(), t["levels"][0]["background"].clone()), (json!("crystals"), json!("space")));
+    let (_, p) = a.device("byte-001", &bt, Method::POST, "/runner/open", None).await;
+    assert_eq!(p["pack"]["cleared"][0], json!(true), "progress survives a new theme");
+    // the presenter can also create a world (audited)
+    let (s, _) = a.admin(Method::POST, "/devices/byte-001/runner", Some(json!({"tastes": "desert"}))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(a.st.game.lock().world.audit.iter().any(|e| e.action == "create_runner_world"));
+}
+
+#[tokio::test]
+async fn a_software_partner_lets_one_badge_finish_a_relay_quest_alone() {
+    let a = app();
+    let (b, _n) = two_friends(&a).await;
+    let (s, q) = a.admin(Method::POST, "/quests/trigger", Some(json!({"a": "byte-001", "b": "nova-001", "template": "first-encounter", "auto": ["nova-001"]}))).await;
+    assert_eq!(s, StatusCode::OK, "{q}");
+    let qid = q["quest"]["id"].as_str().unwrap().to_string();
+    assert_eq!(q["quest"]["auto_players"], json!(["nova-001"]));
+    let (_, clue) = a.device("byte-001", &b.0, Method::GET, &format!("/quest/{qid}/clue"), None).await;
+    let mine: Vec<(u64, String)> = clue["clue"].as_array().unwrap().iter().map(|c| (c[0].as_u64().unwrap(), c[1].as_str().unwrap().to_string())).collect();
+    assert_eq!(mine.len(), 2);
+    for (step, sym) in mine {
+        let (s, v) = a.device("byte-001", &b.0, Method::POST, &format!("/quest/{qid}/submit"), Some(json!({"step": step, "symbol": sym}))).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+    assert_eq!(a.st.game.lock().totals().quests_completed, 1, "the partner played its own steps");
+}
+
+#[tokio::test]
+async fn an_outfit_can_be_taken_off_from_the_badge_and_the_owner_app_and_a_human_lock_applies() {
+    let a = app();
+    let (bt, ot) = a.register("byte-001", "curious").await;
+    a.device("byte-001", &bt, Method::POST, "/activate", None).await;
+    let (s, _) = a.admin(Method::POST, "/devices/byte-001/grant", Some(json!({"item_id": "genesis-crown"}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, st0) = a.device("byte-001", &bt, Method::GET, "/state", None).await;
+    let inv: Vec<String> = st0["inventory"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+    assert!(inv.contains(&"genesis-crown".to_string()), "{inv:?}");
+    let (s, _) = a.device("byte-001", &bt, Method::POST, "/equip", Some(json!({"item_id": "genesis-crown"}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, st1) = a.device("byte-001", &bt, Method::GET, "/state", None).await;
+    assert_eq!(st1["equipped"]["head"], "genesis-crown");
+
+    let (s, v) = a.device("byte-001", &bt, Method::POST, "/unequip", Some(json!({"slot": "head"}))).await;
+    assert_eq!((s, v["unequipped"].clone()), (StatusCode::OK, json!("head")), "{v}");
+    let (_, st2) = a.device("byte-001", &bt, Method::GET, "/state", None).await;
+    assert!(st2["equipped"].get("head").is_none(), "{st2}");
+    let (_, cmds) = a.device("byte-001", &bt, Method::GET, "/commands?after=0", None).await;
+    assert!(cmds["commands"].as_array().unwrap().iter().any(|c| c["actions"][0]["type"] == "EQUIP_ITEM" && c["actions"][0]["item_id"].is_null()), "the badge is told to clear the slot");
+    // taking off an empty slot is harmless, and another device's token is rejected
+    let (s, _) = a.device("byte-001", &bt, Method::POST, "/unequip", Some(json!({"slot": "head"}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let k = a.register("kern-001", "sarcastic").await;
+    let (s, _) = a.device("byte-001", &k.0, Method::POST, "/unequip", Some(json!({"slot": "head"}))).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    // the owner app can do the same
+    a.owner("byte-001", &ot, Method::POST, "/equip", Some(json!({"item_id": "genesis-crown"}))).await;
+    let (s, _) = a.owner("byte-001", &ot, Method::POST, "/unequip", Some(json!({"slot": "head"}))).await;
+    assert_eq!(s, StatusCode::OK);
+}

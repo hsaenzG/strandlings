@@ -86,6 +86,14 @@
         "null"
       ],
       "format": "int64"
+    },
+    "auto_players": {
+      "description": "Participants that play their own half automatically (software partners for a lone physical badge). Set by the presenter.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
     }
   },
   "required": [

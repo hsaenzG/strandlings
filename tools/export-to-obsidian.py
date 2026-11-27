@@ -26,6 +26,7 @@ NOTES = {  # relative doc path -> note title
     'docs/social-sharing.md': 'Social Sharing',
     'docs/agent-tools.md': 'Agent Tools',
     'docs/game-mechanics.md': 'Game Mechanics',
+    'docs/runner-mission.md': 'Runner Mission',
     'docs/autonomy.md': 'Autonomy and Power',
     'docs/security.md': 'Security',
     'docs/cost-estimation.md': 'Cost Estimation',

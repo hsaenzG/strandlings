@@ -8,6 +8,7 @@ pub mod fashion;
 pub mod model;
 pub mod passport;
 pub mod render;
+pub mod runner;
 pub mod sched;
 pub mod util;
 

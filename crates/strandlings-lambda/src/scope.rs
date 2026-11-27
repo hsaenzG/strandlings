@@ -31,6 +31,7 @@ pub fn scope_for(method: &str, path: &str, body: &Value) -> Option<Scope> {
             sc.ledger = post;
             match rest {
                 ["activate"] => sc.counters = true,
+                ["runner", "open"] => sc.counters = true, // may call the model: counts against the inference budget
                 ["state"] => {
                     sc.quests = true;
                     sc.friends = true;
@@ -60,6 +61,7 @@ pub fn scope_for(method: &str, path: &str, body: &Value) -> Option<Scope> {
                     sc.exchanges = true;
                     sc.exchange_id = Some((*xid).to_string());
                 }
+                ["runner"] => sc.counters = true,
                 _ => {}
             }
         }
@@ -78,7 +80,7 @@ pub fn scope_for(method: &str, path: &str, body: &Value) -> Option<Scope> {
                     sc.agents.insert((*id).to_string());
                     sc.ledger = true;
                     match *action {
-                        "activate" | "ambient" => sc.counters = true,
+                        "activate" | "ambient" | "runner" => sc.counters = true,
                         "reset" => {
                             sc.all_creatures = true;
                             sc.quests = true;

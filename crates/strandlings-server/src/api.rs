@@ -123,6 +123,9 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/api/device/{id}/ack", post(device_ack))
         .route("/api/device/{id}/events", post(device_event))
         .route("/api/device/{id}/equip", post(device_equip))
+        .route("/api/device/{id}/unequip", post(device_unequip))
+        .route("/api/device/{id}/runner/open", post(device_runner_open))
+        .route("/api/device/{id}/runner/result", post(device_runner_result))
         .route("/api/device/{id}/quest/{qid}/clue", get(device_clue))
         .route("/api/device/{id}/quest/{qid}/submit", post(device_submit))
         .route("/api/device/{id}/quest/{qid}/decide", post(device_decide))
@@ -130,6 +133,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/api/owner/{id}/passport", get(owner_passport))
         .route("/api/owner/{id}/equip", post(owner_equip))
         .route("/api/owner/{id}/unequip", post(owner_unequip))
+        .route("/api/owner/{id}/runner", post(owner_runner))
         .route("/api/owner/{id}/consent", post(owner_consent))
         .route("/api/owner/{id}/memory/{mid}/public", post(owner_memory_public))
         .route("/api/owner/{id}/card/{format}", get(owner_card_preview))
@@ -141,6 +145,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/api/admin/devices/{id}/reset", post(admin_reset))
         .route("/api/admin/devices/{id}/grant", post(admin_grant))
         .route("/api/admin/devices/{id}/ambient", post(admin_ambient))
+        .route("/api/admin/devices/{id}/runner", post(admin_runner))
         .route("/api/admin/proximity", post(admin_proximity))
         .route("/api/admin/quests/trigger", post(admin_quest))
         .route("/api/admin/quests/{qid}/autoplay", post(admin_autoplay))
@@ -402,7 +407,17 @@ struct Submit {
 async fn device_submit(State(st): St, Path((id, qid)): Path<(String, String)>, h: HeaderMap, Json(s): Json<Submit>) -> ApiResult {
     let actor = device(&st, &id, &h)?;
     let now = st.game.now();
-    let p = st.game.lock().submit_quest_step(&actor, &qid, &id, s.step, s.symbol.as_deref(), s.tap_ms, now)?;
+    let mut e = st.game.lock();
+    let p = e.submit_quest_step(&actor, &qid, &id, s.step, s.symbol.as_deref(), s.tap_ms, now)?;
+    // A software partner answers in its turn (relay) or taps with the player (beat sync).
+    match s.tap_ms {
+        Some(t) => {
+            e.auto_play_beat(&qid, s.step, t, now);
+        }
+        None => {
+            e.auto_play_relay(&qid, now);
+        }
+    }
     Ok(Json(serde_json::to_value(p).unwrap_or_default()))
 }
 
@@ -417,7 +432,9 @@ async fn device_decide(State(st): St, Path((id, qid)): Path<(String, String)>, h
     device(&st, &id, &h)?;
     let now = st.game.now();
     // The decision is the creature's: it is recorded under the creature's own agent identity.
-    let s = st.game.lock().decide_quest(&Actor::Agent(id.clone()), &qid, &id, d.accept, d.reason.as_deref().unwrap_or("button"), Source::Device, now)?;
+    let mut e = st.game.lock();
+    let s = e.decide_quest(&Actor::Agent(id.clone()), &qid, &id, d.accept, d.reason.as_deref().unwrap_or("button"), Source::Device, now)?;
+    e.auto_play_relay(&qid, now); // the quest may just have become active with a software partner holding step 0
     Ok(Json(json!({"state": s})))
 }
 
@@ -611,6 +628,8 @@ struct Pair {
     b: String,
     template: Option<String>,
     autoplay: Option<bool>,
+    /// Participants that play their own half automatically (a software partner for one physical badge).
+    auto: Option<Vec<String>>,
 }
 
 async fn admin_proximity(State(st): St, h: HeaderMap, Json(p): Json<Pair>) -> ApiResult {
@@ -622,6 +641,12 @@ async fn admin_proximity(State(st): St, h: HeaderMap, Json(p): Json<Pair>) -> Ap
 async fn admin_quest(State(st): St, h: HeaderMap, Json(p): Json<Pair>) -> ApiResult {
     let actor = presenter(&st, &h)?;
     let q = flow::start_quest(&st, p.template.as_deref().unwrap_or("first-encounter"), &p.a, &p.b, actor).await?;
+    if let Some(auto) = &p.auto {
+        let now = st.game.now();
+        let mut e = st.game.lock();
+        e.set_auto_players(&q.id, auto)?;
+        e.auto_play_relay(&q.id, now);
+    }
     let mut done = None;
     if q.state == QuestState::Active && p.autoplay.unwrap_or(false) {
         done = Some(flow::autoplay_quest(&st, &q.id, 500).await?);
@@ -705,3 +730,65 @@ async fn admin_audit(State(st): St, h: HeaderMap) -> ApiResult {
 
 #[allow(dead_code)]
 fn _unused(_: BTreeMap<u8, u8>) {}
+
+// ---------------------------------------------------------------- runner mission (single player)
+
+#[derive(Deserialize, Default)]
+struct RunnerTastes {
+    tastes: Option<String>,
+}
+
+/// The badge asks for its runner world. The first time, the model creates it from the creature (and, if the
+/// owner has set them, their tastes). Later calls return the same world and the player's progress.
+async fn device_runner_open(State(st): St, Path(id): Path<String>, h: HeaderMap) -> ApiResult {
+    device(&st, &id, &h)?;
+    let existing = st.game.lock().runner_pack(&id)?;
+    let (pack, created) = match existing {
+        Some(p) => (p, false),
+        None => {
+            flow::make_runner_world(&st, &id, "", Actor::Agent(id.clone())).await?;
+            (st.game.lock().runner_pack(&id)?.ok_or_else(|| err(StatusCode::INTERNAL_SERVER_ERROR, "world not stored"))?, true)
+        }
+    };
+    Ok(Json(json!({"created": created, "pack": pack})))
+}
+
+#[derive(Deserialize)]
+struct RunnerResult {
+    level: usize,
+    cleared: bool,
+    progress: Option<u8>,
+}
+
+async fn device_runner_result(State(st): St, Path(id): Path<String>, h: HeaderMap, Json(r): Json<RunnerResult>) -> ApiResult {
+    let actor = device(&st, &id, &h)?;
+    let now = st.game.now();
+    let mut e = st.game.lock();
+    e.runner_result(&actor, &id, r.level, r.cleared, r.progress.unwrap_or(0), now)?;
+    let s = e.get(&id)?;
+    Ok(Json(json!({"cleared": s.runner.cleared, "best_pct": s.runner.best_pct, "achievements": s.achievements.iter().map(|a| &a.id).collect::<Vec<_>>()})))
+}
+
+async fn owner_runner(State(st): St, Path(id): Path<String>, h: HeaderMap, body: Option<Json<RunnerTastes>>) -> ApiResult {
+    let actor = owner(&st, &id, &h)?;
+    let tastes = body.and_then(|b| b.0.tastes).unwrap_or_default();
+    let theme = flow::make_runner_world(&st, &id, &tastes, actor).await?;
+    Ok(Json(json!({"title": theme.title, "story": theme.story, "source": theme.source, "skin": theme.skin, "ground": theme.ground, "levels": theme.levels})))
+}
+
+async fn admin_runner(State(st): St, Path(id): Path<String>, h: HeaderMap, body: Option<Json<RunnerTastes>>) -> ApiResult {
+    let actor = presenter(&st, &h)?;
+    let now = st.game.now();
+    st.game.lock().audit(now, &actor, "create_runner_world", Some(&id), true, "");
+    let tastes = body.and_then(|b| b.0.tastes).unwrap_or_default();
+    let theme = flow::make_runner_world(&st, &id, &tastes, actor).await?;
+    Ok(Json(json!({"title": theme.title, "story": theme.story, "source": theme.source, "skin": theme.skin, "ground": theme.ground, "levels": theme.levels})))
+}
+
+async fn device_unequip(State(st): St, Path(id): Path<String>, h: HeaderMap, Json(r): Json<SlotReq>) -> ApiResult {
+    let actor = device(&st, &id, &h)?;
+    let now = st.game.now();
+    st.game.lock().unequip(&actor, &id, r.slot, now)?;
+    Ok(Json(json!({"unequipped": r.slot})))
+}
+

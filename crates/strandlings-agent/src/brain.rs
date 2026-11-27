@@ -16,6 +16,7 @@ use strands::Agent;
 use strands::models::Model;
 use strands_harness::{BuiltinToolName, HarnessAgentOptions, SessionConfig, create_harness};
 use strandlings_core::model::*;
+use strandlings_core::runner::{self, RunnerTheme, ThemeLevel};
 use strandlings_core::util::sanitize_text;
 use strandlings_core::{Content, sched};
 use tokio::sync::Mutex;
@@ -44,6 +45,9 @@ pub trait Brain: Send + Sync {
     async fn greeting(&self, game: &Game, agent: &str, locale: &str) -> Generated<String>;
     /// Creative text for a quest. The mechanics always come from the deterministic template.
     async fn quest_flavor(&self, game: &Game, a: &str, b: &str, template: &str, locale: &str) -> Generated<QuestFlavor>;
+    /// Creates the world of the runner mission from the owner's tastes and the creature's avatar. The result is
+    /// always inside the runner vocabulary (`RunnerTheme::sanitized`); the mechanics never come from the model.
+    async fn runner_theme(&self, game: &Game, agent: &str, tastes: &str, locale: &str) -> Generated<RunnerTheme>;
     /// Choose and start the next ambient activity.
     async fn ambient_turn(&self, game: &Game, agent: &str, nearby: bool) -> TurnReport;
     /// Decide independently whether to join a quest invitation.
@@ -118,6 +122,18 @@ impl Brain for OfflineBrain {
     async fn greeting(&self, game: &Game, agent: &str, locale: &str) -> Generated<String> {
         let text = game.lock().offline_greeting(agent, locale).unwrap_or_else(|_| "Hello, world!".into());
         Generated { value: text, source: Source::Offline }
+    }
+
+    async fn runner_theme(&self, game: &Game, agent: &str, tastes: &str, locale: &str) -> Generated<RunnerTheme> {
+        let now = game.now();
+        let (name, species, wearing) = {
+            let e = game.lock();
+            match e.get(agent) {
+                Ok(s) => (s.name.clone(), s.species.as_str().to_string(), s.equipped.values().cloned().collect::<Vec<_>>()),
+                Err(_) => ("Dash".into(), "frog".into(), vec![]),
+            }
+        };
+        Generated { value: offline_runner_theme(&name, &species, &wearing, tastes, locale, now), source: Source::Offline }
     }
 
     async fn quest_flavor(&self, game: &Game, a: &str, b: &str, template: &str, locale: &str) -> Generated<QuestFlavor> {
@@ -298,6 +314,50 @@ and put it between <greeting> and </greeting> tags.",
         }
     }
 
+    async fn runner_theme(&self, game: &Game, agent: &str, tastes: &str, locale: &str) -> Generated<RunnerTheme> {
+        let now = game.now();
+        let facts = {
+            let e = game.lock();
+            e.get(agent).ok().map(|s| {
+                let wearing: Vec<_> = s.equipped.values().cloned().collect();
+                let memories: Vec<_> = s.memories.iter().rev().take(3).map(|m| sanitize_text(&m.text, 80)).collect();
+                json!({"name": s.name, "species": s.species.as_str(), "personality": s.personality, "wearing": wearing, "recent_memories": memories})
+            })
+        };
+        let Some(facts) = facts else { return self.fallback.runner_theme(game, agent, tastes, locale).await };
+        let tastes = sanitize_text(tastes, 120);
+        let prompt = format!(
+            "Design the world for your own side-scrolling runner game, in which you (the avatar) run and jump over obstacles. \
+Do not call any tools. Your avatar: {facts}. What your human says they like: \"{tastes}\" (may be empty; then use your own personality). \
+Reply with ONLY a JSON object: {{\"title\": <max 24 chars>, \"story\": <max 70 chars, one sentence>, \
+\"skin\": one of {skins:?}, \"ground\": one of {grounds:?}, \
+\"levels\": [exactly 5 objects {{\"name\": <max 16 chars>, \"background\": one of {bgs:?}}}, easy to hard, with the backdrop changing across them]}}. \
+Use only the listed values for skin, ground and background. Language for texts: {lang}.",
+            skins = runner::SKINS,
+            grounds = runner::GROUNDS,
+            bgs = runner::BACKGROUNDS,
+            lang = language(locale)
+        );
+        if let Ok(text) = self.run(game, agent, locale, prompt).await {
+            if let (Some(i), Some(j)) = (text.find('{'), text.rfind('}')) {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text[i..=j]) {
+                    let get = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                    let levels: Vec<ThemeLevel> = v
+                        .get("levels")
+                        .and_then(|l| l.as_array())
+                        .map(|a| a.iter().map(|l| ThemeLevel { name: l.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(), background: l.get("background").and_then(|x| x.as_str()).unwrap_or("").to_string() }).collect())
+                        .unwrap_or_default();
+                    // Only a recognizable answer counts as model-made: it must name a valid look and carry five screens.
+                    if levels.len() >= runner::LEVELS && runner::SKINS.contains(&get("skin").as_str()) && !get("title").trim().is_empty() {
+                        let theme = RunnerTheme { title: get("title"), story: get("story"), skin: get("skin"), ground: get("ground"), levels, tastes, source: Source::Strands, created_at: now }.sanitized(locale);
+                        return Generated { value: theme, source: Source::Strands };
+                    }
+                }
+            }
+        }
+        self.fallback.runner_theme(game, agent, &tastes, locale).await
+    }
+
     async fn quest_flavor(&self, game: &Game, a: &str, b: &str, template: &str, locale: &str) -> Generated<QuestFlavor> {
         let (names, tpl) = {
             let e = game.lock();
@@ -398,4 +458,47 @@ Decide for yourself, in character: call decide_quest_invitation once with accept
             Err(why) => Self::fell_back(self.fallback.introduce(game, agent, other, locale).await, why),
         }
     }
+}
+
+/// Deterministic world: keywords in the owner's tastes win, otherwise the avatar's species decides.
+pub fn offline_runner_theme(name: &str, species: &str, wearing: &[String], tastes: &str, locale: &str, now: Ms) -> RunnerTheme {
+    let t = tastes.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
+    // (backdrop, ground, obstacle style)
+    let (bg, ground, skin) = if has(&["space", "espacio", "star", "estrella", "cosmos", "galax", "宇宙", "星"]) {
+        ("space", "dots", "crystals")
+    } else if has(&["desert", "desierto", "sand", "arena", "砂漠"]) {
+        ("desert", "dots", "cacti")
+    } else if has(&["forest", "bosque", "nature", "naturaleza", "tree", "árbol", "arbol", "森", "自然"]) {
+        ("forest", "grass", "trees")
+    } else if has(&["ocean", "sea", "mar ", "agua", "water", "pond", "estanque", "river", "río", "rio", "海", "水"]) {
+        ("waves", "waves", "spikes")
+    } else if has(&["mountain", "montaña", "montana", "山", "hike"]) {
+        ("mountains", "bricks", "crystals")
+    } else if has(&["city", "ciudad", "neon", "neón", "synth", "music", "música", "musica", "game", "juego", "街", "音楽"]) {
+        ("city", "bricks", "blocks")
+    } else if has(&["cloud", "nube", "sky", "cielo", "雲", "空"]) {
+        ("clouds", "flat", "crystals")
+    } else {
+        match species {
+            "frog" => ("waves", "waves", "spikes"),
+            "cat" => ("city", "bricks", "blocks"),
+            "ghost" => ("stars", "dots", "crystals"),
+            "fox" => ("forest", "grass", "trees"),
+            _ => ("clouds", "flat", "spikes"),
+        }
+    };
+    let main = runner::BACKGROUNDS.iter().position(|b| *b == bg).unwrap_or(0);
+    let nb = runner::BACKGROUNDS.len();
+    let names = runner::default_level_names(locale);
+    // The backdrop drifts away from the main one and returns for the final screen.
+    let order = [0usize, 1, nb - 1, 2, 0];
+    let levels = (0..runner::LEVELS).map(|i| ThemeLevel { name: names[i].to_string(), background: runner::BACKGROUNDS[(main + order[i]) % nb].to_string() }).collect();
+    let accessory = wearing.first().map(|w| w.replace('-', " ")).unwrap_or_default();
+    let (title, story) = match locale {
+        "es" => (format!("Carrera de {name}"), if accessory.is_empty() { format!("{name} corre por un mundo de {bg}.") } else { format!("{name} corre con su {accessory}.") }),
+        "ja" => (format!("{name}のダッシュ"), format!("{name}が走る。")),
+        _ => (format!("{name}'s Dash"), if accessory.is_empty() { format!("{name} runs through a world of {bg}.") } else { format!("{name} runs in a {bg} world, wearing the {accessory}.") }),
+    };
+    RunnerTheme { title, story, skin: skin.into(), ground: ground.into(), levels, tastes: tastes.into(), source: Source::Offline, created_at: now }.sanitized(locale)
 }

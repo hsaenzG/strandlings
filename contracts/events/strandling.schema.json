@@ -164,6 +164,16 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 0
+    },
+    "runner": {
+      "description": "The runner mission (single player): the model-made world and the player's progress.",
+      "$ref": "#/$defs/RunnerState",
+      "default": {
+        "theme": null,
+        "cleared": [],
+        "best_pct": [],
+        "plays": 0
+      }
     }
   },
   "required": [
@@ -438,6 +448,105 @@
       "required": [
         "consent",
         "rotation"
+      ]
+    },
+    "RunnerState": {
+      "type": "object",
+      "properties": {
+        "theme": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunnerTheme"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cleared": {
+          "type": "array",
+          "items": {
+            "type": "boolean"
+          }
+        },
+        "best_pct": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0,
+            "maximum": 255
+          }
+        },
+        "plays": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "cleared",
+        "best_pct",
+        "plays"
+      ]
+    },
+    "RunnerTheme": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "story": {
+          "type": "string"
+        },
+        "skin": {
+          "type": "string"
+        },
+        "ground": {
+          "type": "string"
+        },
+        "levels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ThemeLevel"
+          }
+        },
+        "tastes": {
+          "description": "What the owner said they like (free text, capped). Empty when the world came from the avatar alone.",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "created_at": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "title",
+        "story",
+        "skin",
+        "ground",
+        "levels",
+        "tastes",
+        "source",
+        "created_at"
+      ]
+    },
+    "ThemeLevel": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "background": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "background"
       ]
     }
   }

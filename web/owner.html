@@ -10,6 +10,9 @@
     <div><canvas id="char" width="192" height="192"></canvas><p class="note" id="lock"></p></div>
     <div>
       <section><h3>Wardrobe — your choice always wins over the agent's</h3><div id="inv" class="row"></div></section>
+      <section><h3>Runner game: its world is made from you and your avatar</h3>
+        <div class="row"><input id="tastes" maxlength="120" placeholder="What do you like? e.g. synthwave, frogs, the sea" style="min-width:18rem"><button id="mkworld" class="primary">Create my world</button></div>
+        <p id="worldmsg" class="note"></p></section>
       <section><h3>Public passport</h3><label class="inline"><input type="checkbox" id="consent"> I consent to a public profile and QR link</label><p id="link" class="note"></p><img id="qr" class="qr" width="140" height="140" alt="QR" hidden></section>
       <section><h3>Memories to share on the passport</h3><ul id="mem"></ul></section>
       <section><h3>Share card (preview, approve, then share yourself — nothing is posted automatically)</h3>

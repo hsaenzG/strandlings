@@ -287,3 +287,43 @@ async fn offline_brain_runs_a_full_session_without_a_model() {
     assert_eq!(r.source, Source::Offline);
     assert!(g.lock().get("byte-001").unwrap().activity.is_some());
 }
+
+#[tokio::test]
+async fn runner_theme_comes_from_the_model_and_stays_inside_the_vocabulary() {
+    let g = game();
+    let levels: Vec<_> = (1..=5).map(|i| json!({"name": format!("Lagoon {i}"), "background": if i % 2 == 0 { "waves" } else { "volcano" }})).collect();
+    let text = format!("Here you go: {}", json!({"title": "Neon Lagoon", "story": "A frog races the tide.", "skin": "crystals", "ground": "lava", "levels": levels}));
+    let (b, _) = brain(vec![MockTurn::text(text)]);
+    let t = b.runner_theme(&g, "byte-001", "synthwave and frogs", "en").await;
+    assert_eq!(t.source, Source::Strands);
+    assert_eq!(t.value.title, "Neon Lagoon");
+    assert_eq!(t.value.skin, "crystals");
+    assert!(strandlings_core::runner::GROUNDS.contains(&t.value.ground.as_str()), "unknown ground is replaced, got {}", t.value.ground);
+    assert!(t.value.levels.iter().all(|l| strandlings_core::runner::BACKGROUNDS.contains(&l.background.as_str())));
+    assert_eq!(t.value.levels[1].background, "waves");
+    assert_eq!(t.value.tastes, "synthwave and frogs");
+}
+
+#[tokio::test]
+async fn runner_theme_falls_back_when_the_model_answer_is_unusable() {
+    let g = game();
+    for bad in ["no json here", "{\"title\": \"x\", \"skin\": \"spikes\", \"levels\": []}", "{\"skin\": \"nonsense\"}"] {
+        let (b, _) = brain(vec![MockTurn::text(bad)]);
+        let t = b.runner_theme(&g, "byte-001", "desert", "en").await;
+        assert_eq!(t.source, Source::Offline, "answer {bad:?}");
+        assert_eq!((t.value.skin.as_str(), t.value.levels.len()), ("cacti", 5));
+    }
+}
+
+#[tokio::test]
+async fn offline_runner_world_follows_tastes_then_species() {
+    let g = game();
+    let space = OfflineBrain.runner_theme(&g, "byte-001", "I love space and stars", "en").await.value;
+    assert_eq!((space.levels[0].background.as_str(), space.skin.as_str()), ("space", "crystals"));
+    let sea = OfflineBrain.runner_theme(&g, "byte-001", "el mar", "es").await.value;
+    assert_eq!(sea.levels[0].background, "waves");
+    assert_eq!(sea.levels[1].name, "Ritmo");
+    let by_species = OfflineBrain.runner_theme(&g, "nova-001", "", "en").await.value;
+    assert_eq!(by_species.source, Source::Offline);
+    assert!(by_species.title.len() <= 24 && by_species.levels.len() == 5);
+}

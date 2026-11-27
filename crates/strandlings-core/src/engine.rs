@@ -372,6 +372,7 @@ impl Engine {
             public: PublicSettings::default(),
             approved_cards: BTreeMap::new(),
             next_memory: 0,
+            runner: Default::default(),
         };
         self.world.serials.insert(serial.clone(), agent_id.to_string());
         self.world.strandlings.insert(agent_id.to_string(), s.clone());
@@ -477,6 +478,7 @@ impl Engine {
             s.public = PublicSettings { consent: false, rotation: s.public.rotation + 1, consented_at: None };
             s.approved_cards.clear();
             s.next_memory = 0;
+            s.runner = Default::default();
         }
         let prefix = format!("{agent}:");
         let removed_quests: Vec<String> = self.world.quests.values().filter(|q| q.participants.iter().any(|p| p == agent)).map(|q| q.id.clone()).collect();
@@ -500,6 +502,63 @@ impl Engine {
         Ok(())
     }
 
+    // ------------------------------------------------------------ runner mission
+
+    /// Stores the world the model (or the offline rules) created for this creature. The owner, the creature itself
+    /// and the presenter may do it; progress is kept when the world is replaced.
+    pub fn set_runner_theme(&mut self, actor: &Actor, agent: &str, theme: crate::runner::RunnerTheme, now: Ms) -> Res<()> {
+        self.authorize_self(actor, agent, true)?;
+        if !actor.is_human_for(agent) && !matches!(actor, Actor::Presenter(_) | Actor::System | Actor::Agent(_)) {
+            return Err(GameError::Unauthorized("only the badge, its owner or a presenter may create a world".into()));
+        }
+        self.awakened(agent)?;
+        let (title, source) = (theme.title.clone(), theme.source);
+        self.get_mut(agent)?.runner.theme = Some(theme);
+        self.emit(now, "runner_world_created", Some(agent), None, source, json!({"title": title}));
+        Ok(())
+    }
+
+    pub fn runner_pack(&self, agent: &str) -> Res<Option<crate::runner::RunnerPack>> {
+        Ok(crate::runner::pack(agent, &self.get(agent)?.runner))
+    }
+
+    /// A finished (or abandoned) run reported by the badge. The server only records it; the level layouts and the
+    /// reward rules stay on the server, so a badge cannot grant itself anything beyond "I finished level N".
+    pub fn runner_result(&mut self, actor: &Actor, agent: &str, level: usize, cleared: bool, progress_pct: u8, now: Ms) -> Res<()> {
+        self.authorize_self(actor, agent, false)?;
+        self.awakened(agent)?;
+        if level >= crate::runner::LEVELS {
+            return Err(GameError::Invalid(format!("level must be 0..{}", crate::runner::LEVELS - 1)));
+        }
+        let s = self.get_mut(agent)?;
+        if s.runner.theme.is_none() {
+            return Err(GameError::Conflict("no runner world yet".into()));
+        }
+        s.runner.cleared.resize(crate::runner::LEVELS, false);
+        s.runner.best_pct.resize(crate::runner::LEVELS, 0);
+        // The next screen is only reachable after the previous one is cleared.
+        if level > 0 && !s.runner.cleared[level - 1] {
+            return Err(GameError::Denied("clear the previous screen first".into()));
+        }
+        s.runner.plays += 1;
+        let pct = if cleared { 100 } else { progress_pct.min(99) };
+        s.runner.best_pct[level] = s.runner.best_pct[level].max(pct);
+        let first_clear = cleared && !s.runner.cleared[level];
+        if cleared {
+            s.runner.cleared[level] = true;
+        }
+        let all = s.runner.cleared_count() == crate::runner::LEVELS;
+        self.emit(now, if cleared { "runner_level_cleared" } else { "runner_attempt" }, Some(agent), None, Source::Device, json!({"level": level + 1, "progress_pct": pct}));
+        if first_clear {
+            self.add_memory(agent, now, MemoryKind::Quest, &format!("Cleared runner screen {} of {}.", level + 1, crate::runner::LEVELS), None, Some(&format!("runner:{level}")));
+            if all {
+                self.add_memory(agent, now, MemoryKind::Quest, "Finished the whole runner course.", None, Some("runner:all"));
+            }
+        }
+        self.after_change(agent, now);
+        Ok(())
+    }
+
     // ------------------------------------------------------------ achievements & rewards
 
     fn condition_met(&self, s: &Strandling, cond: &str) -> bool {
@@ -518,6 +577,7 @@ impl Engine {
                 "quests_completed" => s.stats.quests_completed as usize,
                 "sync_dances" => s.stats.sync_dances as usize,
                 "met" => s.met.len(),
+                "runner_cleared" => s.runner.cleared_count(),
                 _ => return false,
             };
             return v >= n;
@@ -975,6 +1035,7 @@ impl Engine {
             created_at: now,
             expires_at: now + tpl.ttl_s as i64 * 1000,
             completed_at: None,
+            auto_players: vec![],
         };
         self.world.quests.insert(id.clone(), q.clone());
         self.emit(now, "quest_proposed", Some(initiator), Some(partner), q.flavor.source, json!({"quest_id": id, "template": template_id, "title": q.flavor.title}));
@@ -1035,6 +1096,60 @@ impl Engine {
         let q = self.world.quests.get(quest_id).ok_or_else(|| GameError::NotFound(quest_id.into()))?;
         let idx = q.participants.iter().position(|p| p == agent).ok_or_else(|| GameError::Unauthorized("not a participant".into()))?;
         Ok(q.sequence.iter().enumerate().filter(|(i, _)| i % 2 == idx).map(|(i, s)| (i as u32, s.clone())).collect())
+    }
+
+    /// Mark participants that answer for themselves, so one physical badge can play with a software partner.
+    pub fn set_auto_players(&mut self, quest_id: &str, who: &[String]) -> Res<()> {
+        let q = self.world.quests.get_mut(quest_id).ok_or_else(|| GameError::NotFound(format!("quest {quest_id}")))?;
+        for w in who {
+            if !q.participants.contains(w) {
+                return Err(GameError::Invalid(format!("{w} is not in quest {quest_id}")));
+            }
+            if !q.auto_players.contains(w) {
+                q.auto_players.push(w.clone());
+            }
+        }
+        Ok(())
+    }
+
+    /// Sequence relay: while the next step belongs to an automatic player, play it. Returns how many steps were played.
+    pub fn auto_play_relay(&mut self, quest_id: &str, now: Ms) -> u32 {
+        let mut played = 0;
+        while played < 64 {
+            let Some(q) = self.world.quests.get(quest_id).cloned() else { break };
+            if q.state != QuestState::Active || q.auto_players.is_empty() {
+                break;
+            }
+            if !self.quest_template(&q.template_id).map(|t| t.mechanic == "sequence_relay").unwrap_or(false) {
+                break;
+            }
+            let step = q.next_step as usize;
+            let Some(sym) = q.sequence.get(step).cloned() else { break };
+            let who = q.participants[step % 2].clone();
+            if !q.auto_players.contains(&who) {
+                break;
+            }
+            if self.submit_quest_step(&Actor::Device(who.clone()), quest_id, &who, step as u32, Some(&sym), None, now).is_err() {
+                break;
+            }
+            played += 1;
+        }
+        played
+    }
+
+    /// Beat sync: automatic players tap 60 ms after a human tap on the same step. Returns how many taps were added.
+    pub fn auto_play_beat(&mut self, quest_id: &str, step: u32, tap_ms: Ms, now: Ms) -> u32 {
+        let Some(q) = self.world.quests.get(quest_id).cloned() else { return 0 };
+        if q.state != QuestState::Active || !self.quest_template(&q.template_id).map(|t| t.mechanic == "beat_sync").unwrap_or(false) {
+            return 0;
+        }
+        let mut n = 0;
+        for who in q.auto_players.iter() {
+            if self.submit_quest_step(&Actor::Device(who.clone()), quest_id, who, step, None, Some(tap_ms + 60), now).is_ok() {
+                n += 1;
+            }
+        }
+        n
     }
 
     /// Challenge input. `symbol` for sequence relays, `tap_ms` for beat sync. Completion is decided here only.

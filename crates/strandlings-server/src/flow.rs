@@ -49,6 +49,15 @@ pub async fn start_quest(st: &AppState, template: &str, a: &str, b: &str, by: Ac
     Ok(st.game.lock().world.quests.get(&quest.id).cloned().unwrap_or(quest))
 }
 
+/// Creates (or replaces) the runner world of one creature from the owner's tastes and the creature's avatar.
+/// The model only picks looks from fixed lists; the engine builds and proves the levels.
+pub async fn make_runner_world(st: &AppState, agent: &str, tastes: &str, by: Actor) -> FlowResult<strandlings_core::runner::RunnerTheme> {
+    let generated = st.brain().runner_theme(&st.game, agent, tastes, &st.config.locale).await;
+    let now = st.game.now();
+    st.game.lock().set_runner_theme(&by, agent, generated.value.clone(), now)?;
+    Ok(generated.value)
+}
+
 /// Simulated badges solving their own half of the challenge (software badges, or a presenter demo).
 pub async fn autoplay_quest(st: &AppState, quest_id: &str, step_delay_ms: u64) -> FlowResult<QuestProgress> {
     let q = st.game.lock().world.quests.get(quest_id).cloned().ok_or_else(|| GameError::NotFound(quest_id.into()))?;
