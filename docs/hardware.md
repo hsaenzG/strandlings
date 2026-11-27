@@ -53,8 +53,8 @@ Confidence labels: `VERIFIED` = read in a primary source in this session. `HYPOT
 | Activities from the backend | Done: `START_ACTIVITY` (model-chosen explore, walk) changes expression and motion on the badge. The badge keeps a local table of expression, effect and motion per activity (the command carries only the activity id) |
 | Effects (`fx/*`) on a 1-bit panel | Found and fixed on hardware: the 5x5 glyphs are drawn over the white body by the compositor and are invisible. The firmware now draws them 2x beside the creature. The web renderer is unchanged. Confirmed visible by the user |
 | Wi-Fi, HTTPS polling, reconnect | Done against the deployed API Gateway through an iPhone hotspot (2.4 GHz, "Maximize compatibility" on): connect, TLS validated with the cert bundle, state sync, command poll, ack. Reconnect after the hotspot was switched off and on worked. Each poll opens a new TLS connection, about 2.2 s per cycle (not optimized) |
-| Runner game on the badge | Played by the user on the real badge after the cloud deploy: connects, loads the model-made world and runs. Not yet measured: sustained frame rate, input latency, difficulty across all five screens |
-| Take off an outfit from the badge | Implemented and flashed; the user has not confirmed it yet |
+| Runner game on the badge | Played by the user on the real badge after the cloud deploy: connects, loads the model-made world and runs. The user reached screen 3 of 5 in the first session. Not yet measured: sustained frame rate, input latency; screens 4 and 5 not yet played. The user also tried the badge without Wi-Fi; the outcome was not described, so offline behavior of the game is not recorded here |
+| Take off an outfit from the badge | Confirmed by the user |
 | Dance across the whole screen | Confirmed by the user |
 | Frame rate and refresh benchmark | Pending (10 fps is a design target, not a measurement) |
 | Synchronized celebration across two badges | Not tested on hardware (one physical badge). Only the server side was tested with a virtual second badge |

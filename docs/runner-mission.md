@@ -1,6 +1,6 @@
 # Runner mission (single player)
 
-The second mission is played alone on the badge: a side-scroller in the spirit of Geometry Dash. The creature runs through a moving scene and jumps over obstacles. There are five screens of rising difficulty. **Status: built, deployed and played on a real HackGDL badge (the user confirmed it works). The difficulty balance and the full five-screen run have not been tuned by playtesting.**
+The second mission is played alone on the badge: a side-scroller in the spirit of Geometry Dash. The creature runs through a moving scene and jumps over obstacles. There are five screens of rising difficulty. **Status: built, deployed and played on a real HackGDL badge. In the first session the user reached screen 3 of 5. Screens 4 and 5 and the difficulty balance have not been playtested.**
 
 ## Who decides what
 
