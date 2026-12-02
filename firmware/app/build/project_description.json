@@ -1,7 +1,7 @@
 {
     "version":            "1.2",
     "project_name":       "strandlings_badge",
-    "project_version":    "9dd591f-dirty",
+    "project_version":    "f97682b-dirty",
     "project_path":       "/Users/hsaenz/Documents/github/strandlings/firmware/app",
     "idf_path":           "/Users/hsaenz/esp/esp-idf-v5.5.5",
     "build_dir":          "/Users/hsaenz/Documents/github/strandlings/firmware/app/build",
@@ -1255,7 +1255,7 @@
             "managed_reqs": [],
             "managed_priv_reqs": [ "espressif__led_strip" ],
             "file": "/Users/hsaenz/Documents/github/strandlings/firmware/app/build/esp-idf/main/libmain.a",
-            "sources": [ "/Users/hsaenz/Documents/github/strandlings/firmware/app/main/app_main.c", "/Users/hsaenz/Documents/github/strandlings/firmware/app/main/oled.c", "/Users/hsaenz/Documents/github/strandlings/firmware/app/main/cfg.c", "/Users/hsaenz/Documents/github/strandlings/firmware/app/main/net.c", "/Users/hsaenz/Documents/github/strandlings/firmware/core/fw_core.c", "/Users/hsaenz/Documents/github/strandlings/firmware/core/fw_runner.c", "/Users/hsaenz/Documents/github/strandlings/firmware/core/assets_gen.c" ],
+            "sources": [ "/Users/hsaenz/Documents/github/strandlings/firmware/app/main/app_main.c", "/Users/hsaenz/Documents/github/strandlings/firmware/app/main/oled.c", "/Users/hsaenz/Documents/github/strandlings/firmware/app/main/cfg.c", "/Users/hsaenz/Documents/github/strandlings/firmware/app/main/net.c", "/Users/hsaenz/Documents/github/strandlings/firmware/core/fw_core.c", "/Users/hsaenz/Documents/github/strandlings/firmware/core/fw_runner.c", "/Users/hsaenz/Documents/github/strandlings/firmware/core/fw_text.c", "/Users/hsaenz/Documents/github/strandlings/firmware/core/assets_gen.c" ],
             "include_dirs": [ ".", "../../core" ]
         },
         "mbedtls": {
