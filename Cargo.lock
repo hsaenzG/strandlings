@@ -4876,6 +4876,7 @@ dependencies = [
  "async-trait",
  "aws-config",
  "aws-credential-types",
+ "aws-sdk-bedrockagentcore",
  "aws-sdk-dynamodb",
  "aws-sdk-sqs",
  "aws-sdk-ssm",

@@ -35,6 +35,7 @@ infra-synth:
 
 lambdas:
 	cargo lambda build --release --arm64 -p strandlings-lambda
+	cp target/lambda/strandlings-runtime/bootstrap infrastructure/runtime-image/strandlings-runtime
 
 # Needs a valid session: aws login --profile free-tier-Strands
 deploy:

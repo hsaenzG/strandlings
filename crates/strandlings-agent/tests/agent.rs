@@ -327,3 +327,28 @@ async fn offline_runner_world_follows_tastes_then_species() {
     assert_eq!(by_species.source, Source::Offline);
     assert!(by_species.title.len() <= 24 && by_species.levels.len() == 5);
 }
+
+#[tokio::test]
+async fn the_greeting_uses_the_creatures_own_name_not_the_templates_and_japanese_is_kana_only() {
+    let g = game();
+    {
+        // Register a creature with a custom name on the "curious" template (whose default creature is Byte).
+        let mut e = g.lock();
+        e.register_device(&Actor::Presenter("p".into()), "kero-001", Some("Kero"), "curious", None, None, "d".into(), "o".into(), 1).unwrap();
+    }
+    let en = OfflineBrain.greeting(&g, "kero-001", "en").await.value;
+    assert!(en.contains("Kero") && !en.contains("Byte"), "{en}");
+    let ja = OfflineBrain.greeting(&g, "kero-001", "ja").await.value;
+    assert!(ja.contains("Kero") && !ja.contains("Byte"), "{ja}");
+    // everything the badge can show in Japanese is hiragana/katakana (the 8x8 font has no kanji)
+    let content = strandlings_core::Content::builtin();
+    let kanji = |s: &str| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+    for p in content.personalities.values() {
+        for (loc, text) in p.greetings.iter().chain(p.compliments.iter()) {
+            assert!(loc != "ja" || !kanji(text), "kanji in {} {loc}: {text}", p.id);
+        }
+    }
+    for (i, n) in strandlings_core::runner::default_level_names("ja").iter().enumerate() {
+        assert!(!kanji(n), "kanji in runner screen name {i}");
+    }
+}

@@ -23,4 +23,5 @@ new StrandlingsStack(app, `Strandlings-${stage}`, {
   alertEmail: app.node.tryGetContext('alertEmail'),
   monthlyBudgetUsd: num('monthlyBudgetUsd'),
   locale: app.node.tryGetContext('locale'),
+  agentCore: app.node.tryGetContext('agentCore') === undefined ? undefined : String(app.node.tryGetContext('agentCore')) !== 'false',
 });

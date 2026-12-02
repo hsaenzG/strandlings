@@ -5,3 +5,4 @@ data/agents/
 node_modules/
 firmware/build/
 .agent/
+infrastructure/runtime-image/strandlings-runtime

@@ -1,4 +1,5 @@
-import { Annotations, CfnResource, IAspect } from 'aws-cdk-lib';
+import { Annotations, CfnResource, IAspect, Stack } from 'aws-cdk-lib';
+import { CfnRuntime } from 'aws-cdk-lib/aws-bedrockagentcore';
 import { CfnFunction } from 'aws-cdk-lib/aws-lambda';
 import { IConstruct } from 'constructs';
 
@@ -34,6 +35,9 @@ export const ALLOWED_RESOURCE_TYPES: ReadonlySet<string> = new Set([
   'AWS::Budgets::Budget',
   'AWS::Amplify::App',
   'AWS::Amplify::Branch',
+  // AgentCore Runtime: serverless microVM sessions, billed only while they work and released when idle.
+  'AWS::BedrockAgentCore::Runtime',
+  'AWS::BedrockAgentCore::RuntimeEndpoint',
   'AWS::CDK::Metadata',
 ]);
 
@@ -60,6 +64,7 @@ const MAX_LAMBDA_MEMORY_MB = 1024;
 export class ServerlessGuard implements IAspect {
   visit(node: IConstruct): void {
     if (node instanceof CfnFunction) this.checkFunction(node);
+    if (node instanceof CfnRuntime) this.checkRuntime(node);
     if (!(node instanceof CfnResource)) return;
     const type = node.cfnResourceType;
     if (type.startsWith('Custom::')) {
@@ -72,6 +77,18 @@ export class ServerlessGuard implements IAspect {
     } else if (!ALLOWED_RESOURCE_TYPES.has(type)) {
       Annotations.of(node).addError(`${type} is not on the serverless allowlist (infrastructure/lib/serverless-guard.ts)`);
     }
+  }
+
+  /** AgentCore Runtime stays serverless: public network (no VPC, NAT or endpoints), IAM auth, no provisioned capacity. */
+  private checkRuntime(rt: CfnRuntime): void {
+    const err = (m: string) => Annotations.of(rt).addError(m);
+    const stack = Stack.of(rt);
+    const net = stack.resolve(rt.networkConfiguration) as { networkMode?: string } | undefined;
+    if (net && net.networkMode !== 'PUBLIC') err('AgentCore Runtime must use the PUBLIC network mode: VPC mode needs NAT or endpoints, which are always-on (ADR 0010)');
+    if (rt.capacityProviderConfiguration !== undefined) err('AgentCore Runtime must not use a capacity provider: provisioned capacity does not scale to zero (ADR 0010)');
+    if (rt.filesystemConfigurations !== undefined) err('AgentCore Runtime must not mount a file system: all state lives in DynamoDB (ADR 0010)');
+    const life = stack.resolve(rt.lifecycleConfiguration) as { idleRuntimeSessionTimeout?: number } | undefined;
+    if (!life || life.idleRuntimeSessionTimeout === undefined || life.idleRuntimeSessionTimeout > 900) err('Set the idle session timeout to at most 900 s, so idle creatures release their microVM');
   }
 
   private checkFunction(fn: CfnFunction): void {

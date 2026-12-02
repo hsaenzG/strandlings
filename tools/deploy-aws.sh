@@ -44,7 +44,20 @@ aws ssm put-parameter --name "/strandlings/$STAGE/presenter-token-sha256" --type
 
 say "Rust Lambdas (arm64)"
 if [ "${SKIP_BUILD:-0}" != "1" ]; then cargo lambda build --release --arm64 -p strandlings-lambda; fi
-for f in api agent tick stream; do test -x "target/lambda/strandlings-$f/bootstrap" || { echo "missing target/lambda/strandlings-$f/bootstrap" >&2; exit 1; }; done
+for f in api agent tick stream runtime; do test -x "target/lambda/strandlings-$f/bootstrap" || { echo "missing target/lambda/strandlings-$f/bootstrap" >&2; exit 1; }; done
+
+# The agent turn runs in Amazon Bedrock AgentCore Runtime (AGENTCORE=0 keeps it inside the agent Lambda instead).
+AGENTCORE="${AGENTCORE:-1}"
+if [ "$AGENTCORE" = "1" ]; then
+  say "AgentCore Runtime image (linux/arm64)"
+  cp target/lambda/strandlings-runtime/bootstrap infrastructure/runtime-image/strandlings-runtime
+  if ! docker info >/dev/null 2>&1; then
+    echo "Docker is not running: starting Docker Desktop (the CDK builds the runtime image with it)"
+    open -a Docker
+    for i in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 3; done
+    docker info >/dev/null 2>&1 || { echo "Docker did not start. Start it and rerun, or deploy without AgentCore: AGENTCORE=0 tools/deploy-aws.sh" >&2; exit 1; }
+  fi
+fi
 
 say "CDK"
 ( cd infrastructure && npm install --silent )
@@ -55,7 +68,18 @@ fi
 EXTRA=()
 [ -n "${ALERT_EMAIL:-}" ] && EXTRA+=(-c "alertEmail=$ALERT_EMAIL")
 [ -n "${MONTHLY_BUDGET_USD:-}" ] && EXTRA+=(-c "monthlyBudgetUsd=$MONTHLY_BUDGET_USD")
+[ "$AGENTCORE" = "0" ] && EXTRA+=(-c "agentCore=false")
 ( cd infrastructure && npx cdk deploy "$STACK" -c "stage=$STAGE" -c "locale=$LOCALE" ${EXTRA[@]+"${EXTRA[@]}"} --require-approval never --outputs-file ../target/cdk-outputs.json )
+
+if [ "$AGENTCORE" = "1" ]; then
+  say "AgentCore Runtime"
+  RUNTIME_ARN="$(python3 -c "import json;print(json.load(open('target/cdk-outputs.json'))['$STACK']['AgentRuntimeArn'])")"
+  RUNTIME_ID="$(python3 -c "import json;print(json.load(open('target/cdk-outputs.json'))['$STACK']['AgentRuntimeId'])")"
+  echo "runtime $RUNTIME_ARN"
+  # The service creates this log group on first use, without a retention: keep it to two weeks like the Lambdas.
+  aws logs put-retention-policy --log-group-name "/aws/bedrock-agentcore/runtimes/${RUNTIME_ID}-DEFAULT" --retention-in-days 14 2>/dev/null \
+    && echo "log retention set to 14 days" || echo "log group not created yet: it appears after the first invocation (rerun this deploy, or: aws logs put-retention-policy ...)"
+fi
 
 say "Web app"
 out() { python3 -c "import json,sys;print(json.load(open('target/cdk-outputs.json'))['$STACK']['$1'])"; }

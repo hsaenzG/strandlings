@@ -1,10 +1,12 @@
 //! Serverless runtime for Strandlings: the unchanged engine, brains and API router run inside AWS Lambda,
 //! with DynamoDB (through `Store`) holding the state between requests.
 
+pub mod agentcore;
 pub mod cloud;
 pub mod handler;
 pub mod kv;
 pub mod publish;
+pub mod runtime_server;
 pub mod scope;
 pub mod store;
 pub mod tick;

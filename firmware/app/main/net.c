@@ -6,6 +6,7 @@
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -57,25 +58,58 @@ static esp_err_t on_http(esp_http_client_event_t *e) {
     return ESP_OK;
 }
 
+/* One client is kept for the whole session: reusing the TLS connection removes the 1-2 s handshake from every call. */
+static esp_http_client_handle_t s_cli;
+static rx_t s_rx;
+static char s_base[160];
+
+static void drop_client(void) {
+    if (s_cli) esp_http_client_cleanup(s_cli);
+    s_cli = NULL;
+}
+
+static int request_once(const char *method, const char *url, const char *body) {
+    if (!s_cli || strcmp(s_base, g_cfg.api) != 0) {
+        drop_client();
+        esp_http_client_config_t c = {.url = url, .timeout_ms = 6000, .event_handler = on_http, .user_data = &s_rx, .keep_alive_enable = true,
+                                      .crt_bundle_attach = esp_crt_bundle_attach, .buffer_size = 1024, .buffer_size_tx = 1024};
+        s_cli = esp_http_client_init(&c);
+        if (!s_cli) return -1;
+        strlcpy(s_base, g_cfg.api, sizeof s_base);
+    } else {
+        esp_http_client_set_url(s_cli, url);
+    }
+    esp_http_client_set_method(s_cli, strcmp(method, "POST") == 0 ? HTTP_METHOD_POST : HTTP_METHOD_GET);
+    esp_http_client_set_header(s_cli, "x-device-token", g_cfg.token);
+    if (body) {
+        esp_http_client_set_header(s_cli, "Content-Type", "application/json");
+        esp_http_client_set_post_field(s_cli, body, (int)strlen(body));
+    } else {
+        esp_http_client_delete_header(s_cli, "Content-Type");
+        esp_http_client_set_post_field(s_cli, NULL, 0);
+    }
+    esp_err_t e = esp_http_client_perform(s_cli);
+    if (e != ESP_OK) { ESP_LOGW(TAG, "%s failed: %s", method, esp_err_to_name(e)); return -1; }
+    return esp_http_client_get_status_code(s_cli);
+}
+
 int net_request(const char *method, const char *path, const char *body, char *out, int cap) {
     char url[256];
     snprintf(url, sizeof url, "%s%s", g_cfg.api, path);
-    rx_t rx = {out, cap, 0};
+    static int logged;
+    const int64_t t0 = esp_timer_get_time();
+    const bool reused = s_cli != NULL;
+    s_rx = (rx_t){out, cap, 0};
     if (out && cap) out[0] = 0;
-    esp_http_client_config_t c = {.url = url, .timeout_ms = 6000, .event_handler = on_http, .user_data = &rx,
-                                  .crt_bundle_attach = esp_crt_bundle_attach, .buffer_size = 1024, .buffer_size_tx = 1024};
-    esp_http_client_handle_t h = esp_http_client_init(&c);
-    if (!h) return -1;
-    esp_http_client_set_method(h, strcmp(method, "POST") == 0 ? HTTP_METHOD_POST : HTTP_METHOD_GET);
-    esp_http_client_set_header(h, "x-device-token", g_cfg.token);
-    if (body) {
-        esp_http_client_set_header(h, "Content-Type", "application/json");
-        esp_http_client_set_post_field(h, body, (int)strlen(body));
+    int st = request_once(method, url, body);
+    if (st == -1 && reused) { /* the server may have closed an idle connection: start a fresh one once */
+        drop_client();
+        s_rx = (rx_t){out, cap, 0};
+        if (out && cap) out[0] = 0;
+        st = request_once(method, url, body);
     }
-    esp_err_t e = esp_http_client_perform(h);
-    int st = e == ESP_OK ? esp_http_client_get_status_code(h) : -1;
-    if (e != ESP_OK) ESP_LOGW(TAG, "%s %s failed: %s", method, path, esp_err_to_name(e));
-    esp_http_client_cleanup(h);
+    if (st == -1) drop_client();
+    if (logged < 24) { logged++; ESP_LOGI(TAG, "%s %s -> %d in %d ms (%s)", method, path, st, (int)((esp_timer_get_time() - t0) / 1000), reused ? "connection reused" : "new connection"); }
     return st;
 }
 

@@ -388,7 +388,9 @@ impl Engine {
     pub fn offline_greeting(&self, agent: &str, locale: &str) -> Res<String> {
         let s = self.get(agent)?;
         let p = self.content.profile(&s.personality).ok_or_else(|| GameError::Invalid("unknown personality".into()))?;
-        Ok(p.greetings.get(locale).or_else(|| p.greetings.get("en")).cloned().unwrap_or_default())
+        let text = p.greetings.get(locale).or_else(|| p.greetings.get("en")).cloned().unwrap_or_default();
+        // The template greets as its default creature ("I'm Byte"); this creature may have been given another name.
+        Ok(if p.name != s.name { text.replace(&p.name, &s.name) } else { text })
     }
 
     /// First activation. The caller supplies the greeting (from Strands or the offline fallback).

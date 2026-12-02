@@ -1,5 +1,5 @@
 import * as path from 'node:path';
-import { App, Duration, Stack, aws_ec2 as ec2, aws_lambda as lambda, aws_s3 as s3, Aspects } from 'aws-cdk-lib';
+import { App, Duration, Stack, aws_bedrockagentcore as agentcore, aws_ec2 as ec2, aws_lambda as lambda, aws_s3 as s3, Aspects } from 'aws-cdk-lib';
 import { Annotations, Match, Template } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
 import { ALLOWED_RESOURCE_TYPES, ServerlessGuard } from '../lib/serverless-guard.js';
@@ -124,7 +124,13 @@ describe('the AWS deployment is serverless only', () => {
         for (const a of actions) {
           expect(a === '*' || a.endsWith(':*') && !a.startsWith('xray'), `action ${a} is too broad`).toBe(false);
         }
-        if (st.Resource === '*') expect(actions.every((a) => a.startsWith('xray:') || a === 'dynamodb:ListStreams'), `Resource * only for actions that cannot be scoped, got ${actions}`).toBe(true);
+        if (st.Resource === '*') {
+          // Only actions AWS cannot scope to a resource. PutMetricData is pinned to the AgentCore namespace by a condition.
+          const cond = (st as { Condition?: { StringEquals?: Record<string, string> } }).Condition?.StringEquals ?? {};
+          const ok = actions.every((a) => a.startsWith('xray:') || a === 'dynamodb:ListStreams' || a === 'ecr:GetAuthorizationToken'
+            || (a === 'cloudwatch:PutMetricData' && cond['cloudwatch:namespace'] === 'bedrock-agentcore'));
+          expect(ok, `Resource * only for actions that cannot be scoped, got ${actions}`).toBe(true);
+        }
       }
     }
   });
@@ -132,24 +138,61 @@ describe('the AWS deployment is serverless only', () => {
   it('restricts Bedrock to the configured Nova profile and its foundation model', () => {
     const statements = resourcesOf(template, 'AWS::IAM::Policy').flatMap((p) => p.Properties.PolicyDocument.Statement as any[]);
     const bedrock = statements.filter((s) => ([] as string[]).concat(s.Action).some((a) => a.startsWith('bedrock:')));
-    expect(bedrock).toHaveLength(2); /* api + agent, same scope */
+    expect(bedrock).toHaveLength(2); /* api + the AgentCore runtime role, same scope */
     expect(JSON.stringify(bedrock[0].Resource)).toContain('inference-profile/us.amazon.nova-lite-v1:0');
     expect(JSON.stringify(bedrock[0].Resource)).toContain('foundation-model/amazon.nova-lite-v1:0');
     expect(JSON.stringify(bedrock[0].Resource)).not.toMatch(/"\*"/);
   });
 
-  it('gives only the agent and api functions Bedrock access and only the stream function AppSync publish rights', () => {
+  it('gives Bedrock only to the API function and the AgentCore runtime, and AppSync publish only to the stream function', () => {
     const json = JSON.stringify(template.toJSON());
     expect((json.match(/bedrock:InvokeModel/g) ?? []).length).toBeGreaterThan(0);
     const policies = resourcesOf(template, 'AWS::IAM::Policy');
-    const withBedrock = policies.filter((p) => JSON.stringify(p).includes('bedrock:'));
+    const withBedrock = policies.filter((p) => JSON.stringify(p.Properties.PolicyDocument).includes('"bedrock:Invoke'));
     const bedrockRoles = withBedrock.map((p) => JSON.stringify(p.Properties.Roles)).sort();
     expect(bedrockRoles).toHaveLength(2);
-    expect(bedrockRoles.some((r) => r.includes('agent'))).toBe(true);
-    expect(bedrockRoles.some((r) => r.includes('api'))).toBe(true);
-    expect(bedrockRoles.some((r) => r.includes('tick') || r.includes('stream'))).toBe(false);
+    expect(bedrockRoles.some((r) => r.includes('CreatureRuntime'))).toBe(true);
+    expect(bedrockRoles.some((r) => r.includes('strandlingsapi'))).toBe(true);
+    expect(bedrockRoles.some((r) => r.includes('strandlingsagent') || r.includes('tick') || r.includes('stream'))).toBe(false);
     const withPublish = policies.filter((p) => JSON.stringify(p).includes('appsync:EventPublish'));
     expect(withPublish.map((p) => JSON.stringify(p.Properties.Roles))).toEqual([expect.stringContaining('stream')]);
+  });
+
+  it('runs the agent turn in one AgentCore Runtime: public network, IAM auth, idle sessions released, nothing provisioned', () => {
+    template.resourceCountIs('AWS::BedrockAgentCore::Runtime', 1);
+    template.hasResourceProperties('AWS::BedrockAgentCore::Runtime', {
+      AgentRuntimeName: 'strandlings_demo_creature',
+      ProtocolConfiguration: 'HTTP',
+      NetworkConfiguration: { NetworkMode: 'PUBLIC' },
+      LifecycleConfiguration: { IdleRuntimeSessionTimeout: 900, MaxLifetime: 3600 },
+    });
+    const rt = resourcesOf(template, 'AWS::BedrockAgentCore::Runtime')[0].Properties;
+    expect(rt.AuthorizerConfiguration, 'default IAM (SigV4) authentication, no custom authorizer').toBeUndefined();
+    expect(rt.CapacityProviderConfiguration).toBeUndefined();
+    expect(rt.FilesystemConfigurations).toBeUndefined();
+    expect(JSON.stringify(rt.EnvironmentVariables)).not.toMatch(/token|secret|password|key/i);
+    expect(rt.EnvironmentVariables).toMatchObject({ BRAIN: 'strands', HARNESS_SESSIONS: 'off', MODEL_ID: 'us.amazon.nova-lite-v1:0' });
+  });
+
+  it('turns the agent Lambda into a forwarder that may only invoke that runtime', () => {
+    const fns = resourcesOf(template, 'AWS::Lambda::Function');
+    const agent = fns.find((f) => f.Properties.FunctionName === 'strandlings-demo-agent')!;
+    expect(JSON.stringify(agent.Properties.Environment.Variables.AGENTCORE_RUNTIME_ARN)).toMatch(/CreatureRuntime/);
+    const policy = resourcesOf(template, 'AWS::IAM::Policy').find((p) => JSON.stringify(p.Properties.Roles).includes('strandlingsagent'))!;
+    const actions = (policy.Properties.PolicyDocument.Statement as any[]).flatMap((st) => ([] as string[]).concat(st.Action)).sort();
+    expect(actions.filter((a) => a.startsWith('bedrock-agentcore:'))).toEqual(['bedrock-agentcore:InvokeAgentRuntime']);
+    expect(actions.some((a) => a.startsWith('dynamodb:') || a.startsWith('bedrock:'))).toBe(false);
+  });
+
+  it('keeps a rollback: with agentCore off the Lambda runs the turn itself and no runtime exists', () => {
+    const off = synth('demo', { agentCore: false });
+    off.template.resourceCountIs('AWS::BedrockAgentCore::Runtime', 0);
+    const agent = resourcesOf(off.template, 'AWS::Lambda::Function').find((f) => f.Properties.FunctionName === 'strandlings-demo-agent')!;
+    expect(agent.Properties.Environment.Variables.AGENTCORE_RUNTIME_ARN).toBeUndefined();
+    const policy = resourcesOf(off.template, 'AWS::IAM::Policy').find((p) => JSON.stringify(p.Properties.Roles).includes('strandlingsagent'))!;
+    const json = JSON.stringify(policy.Properties.PolicyDocument);
+    expect(json).toContain('dynamodb:');
+    expect(json).toContain('bedrock:InvokeModel');
   });
 
   it('sets log retention on every function and the API (no unbounded logs, no custom resource)', () => {
@@ -217,6 +260,34 @@ describe('the AWS deployment is serverless only', () => {
 
   it('refuses to synthesize placeholder Lambdas unless explicitly allowed', () => {
     expect(() => synth('demo', { stubLambdas: false })).toThrow(/Missing .*bootstrap/);
+  });
+});
+
+describe('the guard keeps AgentCore Runtime serverless', () => {
+  const runtime = (mutate: (p: agentcore.CfnRuntimeProps) => agentcore.CfnRuntimeProps) => {
+    const app = new App();
+    const stack = new Stack(app, 'R', { env: { account: '123456789012', region: 'us-east-2' } });
+    new agentcore.CfnRuntime(stack, 'Rt', mutate({
+      agentRuntimeName: 'x_rt',
+      agentRuntimeArtifact: { containerConfiguration: { containerUri: '123456789012.dkr.ecr.us-east-2.amazonaws.com/x:1' } },
+      networkConfiguration: { networkMode: 'PUBLIC' },
+      lifecycleConfiguration: { idleRuntimeSessionTimeout: 900, maxLifetime: 3600 },
+      roleArn: 'arn:aws:iam::123456789012:role/x',
+    }));
+    Aspects.of(stack).add(new ServerlessGuard());
+    app.synth();
+    return Annotations.fromStack(stack).findError('*', Match.anyValue()).map((e) => String(e.entry.data));
+  };
+
+  it('accepts a public, IAM-authenticated runtime that releases idle sessions', () => {
+    expect(runtime((p) => p)).toEqual([]);
+  });
+
+  it('rejects VPC mode, provisioned capacity, a mounted file system and sessions that never go idle', () => {
+    expect(runtime((p) => ({ ...p, networkConfiguration: { networkMode: 'VPC', networkModeConfig: { securityGroups: ['sg-1'], subnets: ['subnet-1'] } } })).join('\n')).toMatch(/PUBLIC network mode/);
+    expect(runtime((p) => ({ ...p, capacityProviderConfiguration: { capacityProviderArn: 'arn:aws:x' } as never })).join('\n')).toMatch(/capacity provider/);
+    expect(runtime((p) => ({ ...p, lifecycleConfiguration: { idleRuntimeSessionTimeout: 3600 } })).join('\n')).toMatch(/idle session timeout/);
+    expect(runtime((p) => ({ ...p, lifecycleConfiguration: undefined })).join('\n')).toMatch(/idle session timeout/);
   });
 });
 

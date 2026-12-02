@@ -49,3 +49,19 @@ void cfg_set_awakened(bool v) {
 }
 
 bool cfg_ready(void) { return g_cfg.ssid[0] && g_cfg.api[0] && g_cfg.id[0] && g_cfg.token[0]; }
+
+bool cfg_set_blob(const char *key, const void *data, size_t len) {
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return false;
+    bool ok = nvs_set_blob(h, key, data, len) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    return ok;
+}
+
+bool cfg_get_blob(const char *key, void *out, size_t *len) {
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return false;
+    bool ok = nvs_get_blob(h, key, out, len) == ESP_OK;
+    nvs_close(h);
+    return ok;
+}

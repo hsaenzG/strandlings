@@ -5,6 +5,8 @@
 
 #include "../core/fw_core.h"
 #include "../core/fw_runner.h"
+#include "../core/fw_text.h"
+#include "../core/kana_font.h"
 #include "golden_cases.h"
 
 static int failures = 0;
@@ -173,9 +175,32 @@ static void test_runner_golden(void) {
     printf("runner: %d screens replayed from the Rust solver traces\n", screens);
 }
 
+static void test_text(void) {
+    const char *s = "ab";
+    CHECK(fwt_next(&s) == 'a' && fwt_next(&s) == 'b' && fwt_next(&s) == 0, "ascii decode");
+    const char *jp = "\xE3\x81\x82"; /* あ */
+    CHECK(fwt_next(&jp) == 0x3042 && *jp == 0, "3-byte decode");
+    const char *bad = "\xE3\x81"; /* truncated */
+    CHECK(fwt_next(&bad) == 0xFFFD, "truncated sequence is replaced, not read past the end");
+    CHECK(fwt_kana(0x3042) != NULL && fwt_kana(0x30AB) != NULL && fwt_kana(0x30FC) != NULL, "あ カ ー exist");
+    CHECK(fwt_kana(0x6F22) == NULL && fwt_kana('A') == NULL, "kanji and ASCII are not in the kana table");
+    for (int i = 1; i < KANA_COUNT; i++) CHECK(KANA_CP[i - 1] < KANA_CP[i], "kana table must be sorted for the binary search (index %d)", i);
+    CHECK(fwt_advance('A') == 6 && fwt_advance(0x3042) == 8 && fwt_advance(0x6F22) == 6, "advances");
+    CHECK(fwt_width("\xE3\x81\xBC\xE3\x81\x8F\xE3\x81\xAF" "Byte") == 3 * 8 + 4 * 6, "width of ぼくはByte"); /* ぼ く は */
+    CHECK(fwt_width("") == 0, "empty width");
+    CHECK(fwt_fit("abc def", 5 * 6) == 3, "break at the space");
+    CHECK(fwt_fit("abc", 100) == 3, "fits entirely");
+    CHECK(fwt_fit("abcdefgh", 6 * 6) == 6, "no space: break inside the word");
+    CHECK(fwt_fit("abc", 3) == 1, "always makes progress");
+    const char *kana10 = "\xE3\x81\x82\xE3\x81\x82\xE3\x81\x82\xE3\x81\x82\xE3\x81\x82\xE3\x81\x82\xE3\x81\x82\xE3\x81\x82\xE3\x81\x82\xE3\x81\x82";
+    CHECK(fwt_fit(kana10, 64) == 8 * 3, "eight kana fit in 64 px, cut on a character boundary");
+    printf("text: utf-8, widths and line breaking checked\n");
+}
+
 int main(void) {
     test_golden_frames();
     test_runner_golden();
+    test_text();
     test_unknown_assets_never_crash();
     test_delay_and_power();
     test_weighted_pick();

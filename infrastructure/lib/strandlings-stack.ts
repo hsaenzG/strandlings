@@ -5,6 +5,8 @@ import {
   aws_amplify as amplify,
   aws_apigatewayv2 as apigw,
   aws_apigatewayv2_integrations as integrations,
+  aws_bedrockagentcore as agentcore,
+  aws_ecr_assets as ecrAssets,
   aws_appsync as appsync,
   aws_budgets as budgets,
   aws_cloudwatch as cw,
@@ -45,6 +47,11 @@ export interface StrandlingsProps extends StackProps {
   monthlyBudgetUsd?: number;
   /** Greeting and quest language: en, ja or es. */
   locale?: string;
+  /**
+   * Run the agent turn in Amazon Bedrock AgentCore Runtime (one microVM session per creature). Default true.
+   * False keeps the turn inside the agent Lambda, which is the rollback path.
+   */
+  agentCore?: boolean;
 }
 
 const FUNCTIONS = ['strandlings-api', 'strandlings-agent', 'strandlings-tick', 'strandlings-stream'] as const;
@@ -166,6 +173,48 @@ export class StrandlingsStack extends Stack {
     new amplify.CfnBranch(this, 'WebMain', { appId: web.attrAppId, branchName: 'main', stage: stage === 'prod' ? 'PRODUCTION' : 'DEVELOPMENT', enableAutoBuild: false });
     const webOrigin = `https://main.${web.attrDefaultDomain}`;
 
+    // Bedrock: the inference profile in this account plus the foundation models it routes to.
+    const baseModel = modelId.replace(/^(us|eu|apac|global)\./, '');
+    const bedrockInvoke = () => new iam.PolicyStatement({
+      actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+      resources: [
+        this.formatArn({ service: 'bedrock', resource: 'inference-profile', resourceName: modelId, account: this.account, region: this.region }),
+        `arn:${this.partition}:bedrock:*::foundation-model/${baseModel}`,
+      ],
+    });
+
+    // ---------------------------------------------------------------- AgentCore Runtime: one creature, one session
+    // The agent turn runs in a container on Amazon Bedrock AgentCore Runtime. Each `runtimeSessionId` (a creature) gets its
+    // own isolated microVM, billed only while it works and released after 15 idle minutes: it still scales to zero.
+    // The microVM is only a place to run and a warm cache; every fact about a creature stays in DynamoDB.
+    const useAgentCore = props.agentCore ?? true;
+    const creatureRuntime = useAgentCore
+      ? new agentcore.Runtime(this, 'CreatureRuntime', {
+          runtimeName: `strandlings_${stage}_creature`,
+          description: 'One Strands Harness turn for one creature. One creature, one session, one microVM.',
+          agentRuntimeArtifact: agentcore.AgentRuntimeArtifact.fromAsset(path.resolve(import.meta.dirname, '../runtime-image'), { platform: ecrAssets.Platform.LINUX_ARM64 }),
+          protocolConfiguration: agentcore.ProtocolType.HTTP,
+          lifecycleConfiguration: { idleRuntimeSessionTimeout: Duration.minutes(15), maxLifetime: Duration.hours(1) },
+          environmentVariables: {
+            RUST_LOG: 'info,strands=warn',
+            STAGE: stage,
+            TABLE_NAME: this.table.tableName,
+            MODEL_ID: modelId,
+            MAX_INFERENCES_PER_DEVICE_PER_HOUR: String(maxPerDevice),
+            MAX_INFERENCES_GLOBAL_PER_MINUTE: String(maxGlobal),
+            STRANDLINGS_DEMO_MODE: stage === 'prod' ? '0' : '1',
+            DISPLAY_LOCALE: props.locale ?? 'en',
+            BRAIN: 'strands',
+            HARNESS_SESSIONS: 'off',
+            MODEL_TIMEOUT_S: '25',
+          },
+        })
+      : undefined;
+    if (creatureRuntime) {
+      this.table.grantReadWriteData(creatureRuntime.role);
+      creatureRuntime.addToRolePolicy(bedrockInvoke());
+    }
+
     // ---------------------------------------------------------------- functions (Rust, arm64, no VPC)
     const code = (fn: FnName): lambda.Code => {
       const dir = path.resolve(props.rustBuildDir, fn);
@@ -211,8 +260,11 @@ export class StrandlingsStack extends Stack {
       env: { ...common, PRESENTER_TOKEN_HASH_PARAM: presenterParamName, PUBLIC_SECRET_PARAM: publicSecretName, AGENT_QUEUE_URL: agentQueue.queueUrl, PUBLIC_BASE_URL: webOrigin, MODEL_TIMEOUT_S: '8' },
     });
     const agentFn = makeFn('strandlings-agent', {
-      memory: 1024, timeout: 60, description: 'One Strands Harness turn for one creature (Amazon Bedrock). Invoked only through the SQS queue',
-      env: { ...common, HARNESS_SESSIONS: 'off', MODEL_TIMEOUT_S: '25' },
+      memory: creatureRuntime ? 256 : 1024, timeout: 60,
+      description: creatureRuntime
+        ? 'Forwards each queued turn to AgentCore Runtime (one session per creature). Invoked only through the SQS queue'
+        : 'One Strands Harness turn for one creature (Amazon Bedrock). Invoked only through the SQS queue',
+      env: { ...common, HARNESS_SESSIONS: 'off', MODEL_TIMEOUT_S: '25', ...(creatureRuntime ? { AGENTCORE_RUNTIME_ARN: creatureRuntime.agentRuntimeArn } : {}) },
     });
     const tickFn = makeFn('strandlings-tick', {
       memory: 256, timeout: 30, description: 'Every minute: find creatures whose next cloud decision is due and enqueue one turn each',
@@ -228,17 +280,12 @@ export class StrandlingsStack extends Stack {
     presenterParam.grantRead(apiFn);
     publicSecretParam.grantRead(apiFn);
     agentQueue.grantSendMessages(apiFn);
-    this.table.grantReadWriteData(agentFn);
-    // Bedrock: the inference profile in this account plus the foundation models it routes to.
-    const baseModel = modelId.replace(/^(us|eu|apac|global)\./, '');
-    const bedrockInvoke = () => new iam.PolicyStatement({
-      actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
-      resources: [
-        this.formatArn({ service: 'bedrock', resource: 'inference-profile', resourceName: modelId, account: this.account, region: this.region }),
-        `arn:${this.partition}:bedrock:*::foundation-model/${baseModel}`,
-      ],
-    });
-    agentFn.addToRolePolicy(bedrockInvoke());
+    if (creatureRuntime) {
+      creatureRuntime.grantInvokeRuntime(agentFn); // the only thing the forwarder may do: invoke this runtime
+    } else {
+      this.table.grantReadWriteData(agentFn);
+      agentFn.addToRolePolicy(bedrockInvoke());
+    }
     apiFn.addToRolePolicy(bedrockInvoke()); // the API Lambda also runs short model calls (quest story, decisions)
     this.table.grantReadWriteData(tickFn); // reads the config and claims due creatures with a conditional update
     agentQueue.grantSendMessages(tickFn);
@@ -333,6 +380,10 @@ export class StrandlingsStack extends Stack {
     }
 
     // ---------------------------------------------------------------- outputs
+    if (creatureRuntime) {
+      new CfnOutput(this, 'AgentRuntimeArn', { value: creatureRuntime.agentRuntimeArn, description: 'AgentCore Runtime that runs the creatures\' turns (one session per creature)' });
+      new CfnOutput(this, 'AgentRuntimeId', { value: creatureRuntime.agentRuntimeId });
+    }
     new CfnOutput(this, 'ApiUrl', { value: this.httpApi.apiEndpoint, description: 'Base URL for badges, owner app and presenter API' });
     new CfnOutput(this, 'EventsHttpDns', { value: this.eventsApi.httpDns });
     new CfnOutput(this, 'EventsRealtimeDns', { value: this.eventsApi.realtimeDns, description: 'wss://<this>/event/realtime, channel /dashboard/events' });

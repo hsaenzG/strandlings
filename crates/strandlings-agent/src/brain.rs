@@ -58,7 +58,7 @@ pub trait Brain: Send + Sync {
 
 fn language(locale: &str) -> &'static str {
     match locale {
-        "ja" => "Japanese",
+        "ja" => "Japanese written only in hiragana and katakana (no kanji, because the badge screen cannot show kanji)",
         "es" => "Spanish",
         _ => "English",
     }
@@ -216,7 +216,9 @@ You cannot grant yourself items: the game decides. Keep replies under 80 charact
                 s.serial_number,
                 language(locale)
             );
-            (format!("{}{rules}", profile.system_prompt), Arc::new(GenesisTools::new(game.clone(), agent_id, locale)))
+            // The personality template names its default creature ("You are Byte..."); this creature may have another name.
+            let persona = if profile.name != s.name { profile.system_prompt.replace(&profile.name, &s.name) } else { profile.system_prompt.clone() };
+            (format!("{persona}\n\nYour name is {}.{rules}", s.name), Arc::new(GenesisTools::new(game.clone(), agent_id, locale)))
         };
         let model: strands::ModelSource = match &self.cfg.model {
             ModelChoice::Id(id) => id.as_str().into(),
@@ -465,19 +467,19 @@ pub fn offline_runner_theme(name: &str, species: &str, wearing: &[String], taste
     let t = tastes.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
     // (backdrop, ground, obstacle style)
-    let (bg, ground, skin) = if has(&["space", "espacio", "star", "estrella", "cosmos", "galax", "宇宙", "星"]) {
+    let (bg, ground, skin) = if has(&["space", "espacio", "star", "estrella", "cosmos", "galax", "宇宙", "星", "うちゅう", "ほし"]) {
         ("space", "dots", "crystals")
-    } else if has(&["desert", "desierto", "sand", "arena", "砂漠"]) {
+    } else if has(&["desert", "desierto", "sand", "arena", "砂漠", "さばく"]) {
         ("desert", "dots", "cacti")
-    } else if has(&["forest", "bosque", "nature", "naturaleza", "tree", "árbol", "arbol", "森", "自然"]) {
+    } else if has(&["forest", "bosque", "nature", "naturaleza", "tree", "árbol", "arbol", "森", "自然", "もり", "しぜん"]) {
         ("forest", "grass", "trees")
-    } else if has(&["ocean", "sea", "mar ", "agua", "water", "pond", "estanque", "river", "río", "rio", "海", "水"]) {
+    } else if has(&["ocean", "sea", "mar ", "agua", "water", "pond", "estanque", "river", "río", "rio", "海", "水", "うみ", "みず", "かわ"]) {
         ("waves", "waves", "spikes")
-    } else if has(&["mountain", "montaña", "montana", "山", "hike"]) {
+    } else if has(&["mountain", "montaña", "montana", "山", "hike", "やま"]) {
         ("mountains", "bricks", "crystals")
-    } else if has(&["city", "ciudad", "neon", "neón", "synth", "music", "música", "musica", "game", "juego", "街", "音楽"]) {
+    } else if has(&["city", "ciudad", "neon", "neón", "synth", "music", "música", "musica", "game", "juego", "街", "音楽", "まち", "おんがく", "ゲーム"]) {
         ("city", "bricks", "blocks")
-    } else if has(&["cloud", "nube", "sky", "cielo", "雲", "空"]) {
+    } else if has(&["cloud", "nube", "sky", "cielo", "雲", "空", "くも", "そら"]) {
         ("clouds", "flat", "crystals")
     } else {
         match species {
@@ -497,7 +499,7 @@ pub fn offline_runner_theme(name: &str, species: &str, wearing: &[String], taste
     let accessory = wearing.first().map(|w| w.replace('-', " ")).unwrap_or_default();
     let (title, story) = match locale {
         "es" => (format!("Carrera de {name}"), if accessory.is_empty() { format!("{name} corre por un mundo de {bg}.") } else { format!("{name} corre con su {accessory}.") }),
-        "ja" => (format!("{name}のダッシュ"), format!("{name}が走る。")),
+        "ja" => (format!("{name}のダッシュ"), format!("{name}がはしる。")),
         _ => (format!("{name}'s Dash"), if accessory.is_empty() { format!("{name} runs through a world of {bg}.") } else { format!("{name} runs in a {bg} world, wearing the {accessory}.") }),
     };
     RunnerTheme { title, story, skin: skin.into(), ground: ground.into(), levels, tastes: tastes.into(), source: Source::Offline, created_at: now }.sanitized(locale)

@@ -24,6 +24,7 @@
 #include "freertos/task.h"
 #include "fw_core.h"
 #include "fw_runner.h"
+#include "fw_text.h"
 #include "led_strip.h"
 #include "net.h"
 #include "nvs_flash.h"
@@ -48,7 +49,7 @@ static char g_species[16];
 static char g_outfit[FW_SLOT_COUNT][40];
 static char g_expr[16] = "neutral";
 static uint32_t g_expr_until;
-static char g_msg[64];
+static char g_msg[160];
 static uint32_t g_msg_until;
 static char g_act[24], g_prop[40];
 static uint32_t g_act_start, g_act_end;
@@ -64,7 +65,7 @@ static volatile fw_power_t g_power = FW_POWER_ACTIVE;
 static bool g_awakened;
 static bool g_aw_active;
 static uint32_t g_aw_start;
-static char g_aw_greeting[96], g_aw_serial[32], g_aw_starter[40], g_aw_species[16], g_aw_expr[16];
+static char g_aw_greeting[200], g_aw_serial[32], g_aw_starter[40], g_aw_species[16], g_aw_expr[16];
 static bool g_demo_mode;
 static int g_text_test; /* 0 off, 1 text, 2 grid */
 static QueueHandle_t g_btnq, g_soundq;
@@ -78,7 +79,7 @@ typedef struct { int btn; bool lng; } btn_ev_t;
 typedef enum { R_REFRESH, R_EQUIP, R_DECIDE, R_SUBMIT, R_TAP, R_RUNNER_OPEN, R_RUNNER_RESULT, R_UNEQUIP } req_kind_t;
 typedef struct { req_kind_t kind; char a[56]; char b[12]; int n; int64_t t; } req_t;
 typedef struct {
-    char id[56], title[40], tpl[28];
+    char id[56], title[100], tpl[28];
     uint8_t state; /* 0 proposed, 1 active, 2 finished */
     int8_t my_dec; /* -1 none, 1 accepted, 0 declined */
     int next_step, steps, clue_n;
@@ -89,7 +90,7 @@ static ui_t g_ui;
 static int g_sel, g_q_sel, g_taps;
 static uint32_t g_ui_last, g_refresh_at;
 static char g_inv[16][40]; static int g_inv_n;
-static char g_friends[8][24]; static int g_fr_n;
+static char g_friends[8][56]; static int g_fr_n;
 static quest_t g_q[4]; static int g_q_n;
 static char g_serial[20], g_pers[16];
 static int g_prev_slot = -1; static char g_prev_item[40];
@@ -112,28 +113,40 @@ static void draw_char(int x, int y, char c) {
         for (int row = 0; row < 7; row++)
             if (g[col] & (1u << row)) put_px(x + col, y + row);
 }
-/* UTF-8 aware: the OLED font is ASCII only, every non-ASCII character becomes one '?'. */
-static int draw_text(int x, int y, const char *s, int max_cols) {
-    int n = 0;
-    for (; *s && n < max_cols; s++) {
-        unsigned char u = (unsigned char)*s;
-        if ((u & 0xC0) == 0x80) continue;
-        draw_char(x + n * 6, y, u < 0x80 ? (char)u : '?');
-        n++;
-    }
-    return n;
+static void draw_kana(int x, int y, const uint8_t *g) {
+    for (int r = 0; r < 8; r++)
+        for (int c = 0; c < 8; c++)
+            if (g[r] & (0x80 >> c)) put_px(x + c, y + r);
 }
+/* UTF-8 aware. ASCII uses the 5x7 font (6 px), hiragana/katakana the Misaki 8x8 font (8 px), anything else is '?'.
+ * `max_cols` is a width budget of max_cols * 6 pixels. Returns the pixels drawn. */
+static int draw_text(int x, int y, const char *s, int max_cols) {
+    int px = 0;
+    const int limit = max_cols * 6;
+    const char *p = s;
+    for (;;) {
+        const char *q = p;
+        uint32_t cp = fwt_next(&q);
+        if (!cp) break;
+        const int adv = fwt_advance(cp);
+        if (px + adv > limit) break;
+        const uint8_t *k = cp >= 0x80 ? fwt_kana(cp) : NULL;
+        if (k) draw_kana(x + px, y, k); else draw_char(x + px, y, cp >= 0x20 && cp <= 0x7E ? (char)cp : '?');
+        px += adv;
+        p = q;
+    }
+    return px;
+}
+static void draw_centered(int y, const char *s) { draw_text((128 - fwt_width(s)) / 2, y, s, 22); }
 static void draw_wrapped(int y, const char *s, int cols, int lines) {
-    char buf[96];
-    strlcpy(buf, s, sizeof buf);
-    char *p = buf;
+    const char *p = s;
+    char line[160];
     for (int l = 0; l < lines && *p; l++) {
-        int len = (int)strlen(p);
-        int cut = len > cols ? cols : len;
-        if (len > cols) { int k = cut; while (k > 0 && p[k] != ' ') k--; if (k > 0) cut = k; }
-        char line[24];
-        memcpy(line, p, cut); line[cut] = 0;
-        draw_text((128 - (int)strlen(line) * 6) / 2, y + l * 8, line, cols);
+        int cut = fwt_fit(p, cols * 6);
+        if (cut >= (int)sizeof line) cut = (int)sizeof line - 1;
+        memcpy(line, p, cut);
+        line[cut] = 0;
+        draw_centered(y + l * 8, line);
         p += cut;
         while (*p == ' ') p++;
     }
@@ -179,6 +192,13 @@ static const note_t T_SUCCESS[] = {{1500, 90}, {2000, 90}, {2600, 160}, {0, 0}};
 static const note_t T_CELEB[] = {{1500, 80}, {1900, 80}, {2300, 80}, {2800, 80}, {2300, 80}, {2800, 200}, {0, 0}};
 static const note_t T_ERROR[] = {{500, 140}, {350, 220}, {0, 0}};
 static const note_t T_JUMP[] = {{1700, 25}, {2100, 20}, {0, 0}};
+/* Dance riff: C major, 16 notes of 170 ms (about 2.7 s). It loops while the creature dances. */
+static const note_t T_DANCE[] = {{1047, 170}, {1319, 170}, {1568, 170}, {1319, 170}, {1047, 170}, {1319, 170}, {1568, 170}, {2093, 170},
+                                 {1760, 170}, {1397, 170}, {1760, 170}, {2093, 170}, {1568, 170}, {1319, 170}, {1175, 170}, {1047, 170}, {0, 0}};
+#define DANCE_MS 2720
+static volatile bool g_snd_abort; /* tells the sound task to drop the sequence it is playing */
+static bool g_melody_on;
+static uint32_t g_melody_until;
 static const note_t *tone_by_name(const char *n) {
     if (!strcmp(n, "hello")) return T_HELLO;
     if (!strcmp(n, "success")) return T_SUCCESS;
@@ -196,7 +216,8 @@ static void sound_task(void *a) {
     for (;;) {
         const note_t *n;
         if (xQueueReceive(g_soundq, &n, portMAX_DELAY) != pdTRUE) continue;
-        for (; n->hz; n++) {
+        g_snd_abort = false;
+        for (; n->hz && !g_snd_abort; n++) {
             ledc_set_freq(LEDC_LOW_SPEED_MODE, LEDC_TIMER_0, n->hz);
             ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 200);
             ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
@@ -303,12 +324,12 @@ static void exec_action(cJSON *a, uint32_t t) {
 }
 
 /* Mirrors content/activities.json (expression, fx, motion). The command carries only the activity id. */
-typedef struct { const char *id, *expr, *fx; char motion; } act_def_t; /* motion: w walk, b bounce, s still */
+typedef struct { const char *id, *expr, *fx; char motion; const char *label; } act_def_t; /* motion: w walk, b bounce, s still */
 static const act_def_t ACTS[] = {
-    {"idle", "neutral", NULL, 's'}, {"walk", "happy", NULL, 'w'}, {"sleep", "sleeping", "zzz", 's'}, {"dance", "excited", "note", 'd'},
-    {"explore", "curious", NULL, 'w'}, {"try_on_accessory", "wink", "sparkle", 'b'}, {"admire_collectible", "happy", "sparkle", 's'},
-    {"wave_at_nearby", "happy", "wave", 'b'}, {"celebrate", "celebrating", "heart", 'b'}, {"remember_encounter", "thinking", "heart", 's'},
-    {"wait_for_friend", "curious", "exclaim", 's'},
+    {"idle", "neutral", NULL, 's', "Chilling"}, {"walk", "happy", NULL, 'w', "Out for a walk"}, {"sleep", "sleeping", "zzz", 's', "Zzz... sleeping"},
+    {"dance", "excited", "note", 'd', "Dance party!"}, {"explore", "curious", NULL, 'w', "Exploring"}, {"try_on_accessory", "wink", "sparkle", 'b', "Looking good!"},
+    {"admire_collectible", "happy", "sparkle", 's', "Admiring a treasure"}, {"wave_at_nearby", "happy", "wave", 'b', "Hello, friend!"},
+    {"celebrate", "celebrating", "heart", 'b', "Celebrating!"}, {"remember_encounter", "thinking", "heart", 's', "Remembering"}, {"wait_for_friend", "curious", "exclaim", 's', "Waiting for a friend"},
 };
 static const act_def_t *act_def(const char *id) {
     for (size_t i = 0; i < sizeof ACTS / sizeof ACTS[0]; i++) if (!strcmp(ACTS[i].id, id)) return &ACTS[i];
@@ -417,7 +438,7 @@ static void render_frame(uint32_t t) {
         if (offline && !g_expr_until && !ad) expr = "offline";
         draw_creature_fx(g_species[0] ? g_species : "frog", expr, act ? g_prop : NULL, ad ? ad->fx : NULL, frame, cx, cy);
         if (g_msg_until > t) draw_wrapped(46, g_msg, 21, 2);
-        else if (act) draw_wrapped(54, g_act, 21, 1);
+        else if (act) draw_centered(56, act_def(g_act) ? act_def(g_act)->label : g_act);
         else if (t - g_last_input < 8000) { draw_text(0, 48, "LEFT dance RIGHT wave", 21); draw_text(0, 56, "MID menu   BACK sleep", 21); }
     }
     led_update(t, celebrating, g_aw_active);
@@ -430,9 +451,9 @@ static void draw_big(int x, int y, const char *s, int sc);
 /* ---------------- runner mission: a side-scroller (Geometry Dash style) ---------------- */
 #define GY 56 /* screen row of the ground surface */
 typedef enum { GS_LOAD, GS_ERR, GS_TITLE, GS_PLAY, GS_DEAD, GS_CLEAR, GS_ALL } gstate_t;
-typedef struct { char name[20]; char bg[12]; fwr_level_t lv; } glevel_t;
+typedef struct { char name[52]; char bg[12]; fwr_level_t lv; } glevel_t;
 static glevel_t g_lv[FWR_LEVELS];
-static char g_gtitle[28], g_gstory[80], g_gskin[12] = "spikes", g_gground[10] = "flat";
+static char g_gtitle[76], g_gstory[160], g_gskin[12] = "spikes", g_gground[10] = "flat";
 static bool g_cleared[FWR_LEVELS];
 static uint8_t g_best[FWR_LEVELS];
 static bool g_pack_ok;
@@ -630,8 +651,8 @@ static void game_overlay(const char *big, const char *small_txt) {
     clr_rect(12, 10, 104, 38);
     box(12, 10, 104, 38);
     int n = (int)strlen(big);
-    if (n * 12 <= 96) draw_big((128 - n * 12) / 2, 15, big, 2); else draw_text((128 - n * 6) / 2, 18, big, 21);
-    draw_text((128 - (int)strlen(small_txt) * 6) / 2, 35, small_txt, 21);
+    if (n * 12 <= 96) draw_big((128 - n * 12) / 2, 15, big, 2); else draw_centered(18, big);
+    draw_centered(35, small_txt);
 }
 
 static void game_start_level(void) {
@@ -657,7 +678,7 @@ static void game_scene(const glevel_t *L, int sc, int h8, int variant, uint32_t 
 }
 
 static void game_render(uint32_t t) {
-    char line[40];
+    char line[120];
     const glevel_t *L = &g_lv[g_gsel];
     switch (g_gs) {
     case GS_LOAD:
@@ -735,8 +756,7 @@ static void game_render(uint32_t t) {
 }
 
 static void ui_header(const char *t) {
-    int n = (int)strlen(t);
-    draw_text((128 - n * 6) / 2, 0, t, 21);
+    draw_text((128 - fwt_width(t)) / 2, 0, t, 22);
     for (int x = 0; x < 128; x++) put_px(x, 9);
 }
 static void ui_hint(const char *h, uint32_t t) {
@@ -768,7 +788,7 @@ static bool quest_my_turn(const quest_t *q, const char **sym) {
 }
 
 static void render_ui(uint32_t t) {
-    char line[48];
+    char line[120];
     switch (g_ui) {
     case UI_MENU:
         ui_header("MENU");
@@ -1000,6 +1020,17 @@ static void ui_task(void *a) {
         if (xQueueReceive(g_btnq, &e, portMAX_DELAY) == pdTRUE) { LOCK(); ui_handle(e); UNLOCK(); }
 }
 
+/* The dance riff plays while the creature dances on the main screen and stops the moment it does not. Quiet mode mutes it. */
+static void melody_tick(uint32_t t) {
+    const bool dancing = g_ui == UI_HOME && g_act_end > t && g_act_start <= t && !strcmp(g_act, "dance") && !g_quiet;
+    if (dancing) {
+        if (!g_melody_on || t >= g_melody_until) { play(T_DANCE); g_melody_on = true; g_melody_until = t + DANCE_MS; }
+    } else if (g_melody_on) {
+        g_melody_on = false;
+        g_snd_abort = true;
+    }
+}
+
 static void render_task(void *a) {
     (void)a;
     uint32_t next_local = now_ms() + 5000;
@@ -1008,6 +1039,7 @@ static void render_task(void *a) {
         uint32_t t = now_ms();
         LOCK();
         uint32_t idle = (t - g_last_input) / 1000;
+        melody_tick(t);
         const bool playing = g_ui == UI_GAME && g_gs == GS_PLAY;
         if (g_ui != UI_HOME && !playing && t - g_ui_last > 30000) { g_ui = UI_HOME; g_game_active = false; } /* menus time out */
         fw_power_t pw = fw_power_state(&g_pol, idle, -1);
@@ -1184,6 +1216,59 @@ static bool parse_pack(cJSON *pack) {
     return true;
 }
 
+static void pack_cache_save(cJSON *pack) {
+    char *txt = cJSON_PrintUnformatted(pack);
+    if (!txt) return;
+    const size_t n = strlen(txt) + 1;
+    if (n < 3900) cfg_set_blob("rpack", txt, n); /* NVS keeps it across reboots; larger worlds are simply not cached */
+    free(txt);
+}
+
+static void pack_cache_load(void) {
+    static char buf[4000];
+    size_t n = sizeof buf;
+    if (!cfg_get_blob("rpack", buf, &n) || n < 2) return;
+    cJSON *pack = cJSON_Parse(buf);
+    if (pack && parse_pack(pack)) {
+        uint8_t prog[2 * FWR_LEVELS];
+        size_t pn = sizeof prog;
+        if (cfg_get_blob("rprog", prog, &pn) && pn == sizeof prog) {
+            for (int i = 0; i < FWR_LEVELS; i++) { g_cleared[i] = g_cleared[i] || prog[i]; if (prog[FWR_LEVELS + i] > g_best[i]) g_best[i] = prog[FWR_LEVELS + i]; }
+            g_gsel = game_unlocked() - 1;
+        }
+        ESP_LOGI(TAG, "runner world restored from flash: %s", g_gtitle);
+    }
+    if (pack) cJSON_Delete(pack);
+}
+
+/* Results that could not be delivered (no network, server error) are kept and retried in order. RAM only. */
+#define PENDING_MAX 6
+static req_t g_pending[PENDING_MAX];
+static int g_pending_n;
+
+static void runner_progress_save(void) {
+    uint8_t blob[2 * FWR_LEVELS];
+    for (int i = 0; i < FWR_LEVELS; i++) { blob[i] = g_cleared[i] ? 1 : 0; blob[FWR_LEVELS + i] = g_best[i]; }
+    cfg_set_blob("rprog", blob, sizeof blob);
+}
+
+static int send_runner_result(const req_t *r) {
+    char path[96], body[96];
+    snprintf(path, sizeof path, "/api/device/%s/runner/result", g_cfg.id);
+    snprintf(body, sizeof body, "{\"level\":%d,\"cleared\":%s,\"progress\":%d}", r->n, r->a[0] == '1' ? "true" : "false", (int)r->t);
+    return net_request("POST", path, body, g_rx, sizeof g_rx);
+}
+
+static void pending_flush(void) {
+    while (g_pending_n > 0) {
+        int st = send_runner_result(&g_pending[0]);
+        if (st == -1 || st >= 500) return; /* still offline or the server is busy: keep it and try again later */
+        ESP_LOGI(TAG, "delivered a queued runner result (level %d) -> %d", g_pending[0].n, st);
+        memmove(&g_pending[0], &g_pending[1], sizeof(req_t) * (size_t)(g_pending_n - 1));
+        g_pending_n--;
+    }
+}
+
 static void handle_req(const req_t *r) {
     char path[160], body[160], out[240];
     int st = -1;
@@ -1201,7 +1286,12 @@ static void handle_req(const req_t *r) {
         bool ok = false;
         if (st == 200) {
             cJSON *j = cJSON_Parse(g_rx);
-            if (j) { ok = parse_pack(cJSON_GetObjectItem(j, "pack")); cJSON_Delete(j); }
+            if (j) {
+                cJSON *pk = cJSON_GetObjectItem(j, "pack");
+                ok = parse_pack(pk);
+                if (ok) pack_cache_save(pk);
+                cJSON_Delete(j);
+            }
         }
         LOCK();
         if (g_ui == UI_GAME && g_gs == GS_LOAD) g_gs = (ok || g_pack_ok) ? GS_TITLE : GS_ERR; /* a pack from an earlier visit still works offline */
@@ -1210,10 +1300,15 @@ static void handle_req(const req_t *r) {
         return;
     }
     case R_RUNNER_RESULT: {
-        snprintf(path, sizeof path, "/api/device/%s/runner/result", g_cfg.id);
-        snprintf(body, sizeof body, "{\"level\":%d,\"cleared\":%s,\"progress\":%d}", r->n, r->a[0] == '1' ? "true" : "false", (int)r->t);
-        st = net_request("POST", path, body, g_rx, sizeof g_rx);
+        pending_flush(); /* older results go first, in order */
+        st = g_pending_n == 0 ? send_runner_result(r) : -1;
         ESP_LOGI(TAG, "runner result level=%d cleared=%s -> %d", r->n, r->a, st);
+        if (st == -1 || st >= 500) {
+            if (g_pending_n == PENDING_MAX) { memmove(&g_pending[0], &g_pending[1], sizeof(req_t) * (PENDING_MAX - 1)); g_pending_n--; }
+            g_pending[g_pending_n++] = *r;
+            LOCK(); toast("saved, will sync later", 2000); UNLOCK();
+        }
+        LOCK(); runner_progress_save(); UNLOCK();
         return;
     }
     case R_EQUIP:
@@ -1253,6 +1348,7 @@ static void net_task(void *a) {
     for (;;) {
         if (!net_up()) { vTaskDelay(pdMS_TO_TICKS(500)); synced = false; continue; }
         if (g_ui == UI_GAME && g_gs == GS_PLAY) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
+        if (g_pending_n > 0) pending_flush();
         if (!synced) { sync_state(); synced = true; }
         int b;
         while (xQueueReceive(g_evq, &b, 0) == pdTRUE) {
@@ -1345,6 +1441,7 @@ static void console_exec(char *line) {
         LOCK(); esp_err_t r = oled_tune(d5, da, d9, db); UNLOCK(); printf("oled tune D5=%02X DA=%02X D9=%02X DB=%02X -> %s\r\n", d5, da, d9, db, esp_err_to_name(r)); fflush(stdout);
     }
     else if (!strcmp(line, "scan")) net_scan_print();
+    else if (!strcmp(line, "msg") && arg) { LOCK(); strlcpy(g_msg, arg, sizeof g_msg); g_msg_until = now_ms() + 8000; g_last_input = now_ms(); UNLOCK(); say("showing the message for 8 s"); }
     else if (!strcmp(line, "act") && arg) {
         LOCK(); strlcpy(g_act, arg, sizeof g_act); g_prop[0] = 0; g_act_start = now_ms(); g_act_end = g_act_start + 20000; g_demo_mode = true; UNLOCK();
         printf("activity %s for 20 s (known=%d)\r\n", arg, act_def(arg) != NULL); fflush(stdout);
@@ -1380,6 +1477,7 @@ void app_main(void) {
     if (g_cfg.outfit_json[0]) load_outfit_json(g_cfg.outfit_json);
     parse_tint(g_cfg.tint);
     g_last_input = now_ms();
+    pack_cache_load();
     ESP_LOGI(TAG, "Strandlings badge app. awakened=%d configured=%d", g_awakened, cfg_ready());
 
     i2c_master_bus_config_t bc = {.i2c_port = I2C_NUM_0, .sda_io_num = PIN_SDA, .scl_io_num = PIN_SCL, .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7, .flags.enable_internal_pullup = true};

@@ -17,6 +17,10 @@ name = "strandlings-agent"
 path = "src/bin/agent.rs"
 
 [[bin]]
+name = "strandlings-runtime"
+path = "src/bin/runtime.rs"
+
+[[bin]]
 name = "strandlings-tick"
 path = "src/bin/tick.rs"
 
@@ -42,6 +46,7 @@ aws_lambda_events = { version = "1", default-features = false, features = ["sqs"
 aws-config = { version = "1", default-features = false, features = ["behavior-version-latest", "default-https-client", "rt-tokio"] }
 aws-sdk-dynamodb = { version = "1", default-features = false, features = ["behavior-version-latest", "default-https-client", "rt-tokio"] }
 aws-sdk-sqs = { version = "1", default-features = false, features = ["behavior-version-latest", "default-https-client", "rt-tokio"] }
+aws-sdk-bedrockagentcore = { version = "1", default-features = false, features = ["behavior-version-latest", "default-https-client", "rt-tokio"] }
 aws-sdk-ssm = { version = "1", default-features = false, features = ["behavior-version-latest", "default-https-client", "rt-tokio"] }
 aws-credential-types = "1"
 aws-sigv4 = "1"

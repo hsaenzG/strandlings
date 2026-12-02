@@ -7,7 +7,7 @@
 | Awakening, collectibles, achievements | [awakening-sequence.md](awakening-sequence.md), [event-collectibles.md](event-collectibles.md), [event-achievements.md](event-achievements.md) |
 | Passport and sharing | [event-passport.md](event-passport.md), [social-sharing.md](social-sharing.md) |
 | Rules and agents | [game-mechanics.md](game-mechanics.md), [runner-mission.md](runner-mission.md), [agent-tools.md](agent-tools.md), [autonomy.md](autonomy.md) |
-| Firmware and protocol | [firmware-setup.md](firmware-setup.md) |
+| Firmware and protocol | [firmware-setup.md](firmware-setup.md), [japanese-review.md](japanese-review.md) |
 | Security, cost, deployment | [security.md](security.md), [cost-estimation.md](cost-estimation.md), [deployment.md](deployment.md) |
 | Running it | [local-development.md](local-development.md), [demo-runbook.md](demo-runbook.md) |
 | Presenting | [presentation/genesis-demo.md](presentation/genesis-demo.md), [presentation/influencer-experience.md](presentation/influencer-experience.md) |
