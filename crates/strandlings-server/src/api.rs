@@ -145,6 +145,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/api/admin/devices/{id}/reset", post(admin_reset))
         .route("/api/admin/devices/{id}/grant", post(admin_grant))
         .route("/api/admin/devices/{id}/ambient", post(admin_ambient))
+        .route("/api/admin/devices/{id}/activity", post(admin_activity))
         .route("/api/admin/devices/{id}/runner", post(admin_runner))
         .route("/api/admin/proximity", post(admin_proximity))
         .route("/api/admin/quests/trigger", post(admin_quest))
@@ -620,6 +621,28 @@ async fn admin_ambient(State(st): St, Path(id): Path<String>, h: HeaderMap) -> A
     st.game.lock().audit(now, &actor, "force_ambient_decision", Some(&id), true, "");
     let r = flow::ambient(&st, &id, false).await;
     Ok(Json(json!({"source": r.source, "summary": r.summary, "fallback_reason": r.fallback_reason})))
+}
+
+#[derive(Deserialize)]
+struct ActivityReq {
+    activity: String,
+    duration_s: Option<u32>,
+}
+
+/// The presenter tells one creature what to do (dance, wave, sleep...). Same path as a model decision:
+/// the engine validates the activity, queues the command for the badge and emits `activity_started`
+/// labelled `presenter`. Audited, and a presenter may interrupt an activity the agent could not.
+async fn admin_activity(State(st): St, Path(id): Path<String>, h: HeaderMap, Json(r): Json<ActivityReq>) -> ApiResult {
+    let actor = presenter(&st, &h)?;
+    let now = st.game.now();
+    let res = st.game.lock().start_activity(&actor, &id, &r.activity, r.duration_s, "presenter request", None, Source::Presenter, now);
+    let detail = match &res {
+        Ok(()) => r.activity.clone(),
+        Err(e) => format!("{}: {e}", r.activity),
+    };
+    st.game.lock().audit(now, &actor, "start_activity", Some(&id), res.is_ok(), &detail);
+    res?;
+    Ok(Json(json!({"agent_id": id, "activity": r.activity, "source": "presenter"})))
 }
 
 #[derive(Deserialize)]

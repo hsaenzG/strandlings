@@ -48,6 +48,22 @@ canvas#graph { width:100%; background:#0e141c; border-radius:8px; }
 body.fs .grid { grid-template-columns:2.2fr 1.3fr; } body.fs .counter b { font-size:3.2rem; } body.fs .panel h2 { font-size:1rem; } body.fs .list { font-size:1.05rem; max-height:none; } body.fs .logo { font-size:2rem; } body.fs .tools button.ghost { display:none; }
 @media (max-width:900px) { .grid { grid-template-columns:1fr; } .creatures { grid-row:auto; } .drawer { width:100%; } }
 
+/* per-badge action lanes + interaction bar */
+.lanes-panel { grid-column:1 / -1; }
+.ctl { display:flex; align-items:center; gap:1rem; flex-wrap:wrap; margin-bottom:.7rem; padding:.6rem .8rem; background:var(--panel2); border-radius:8px; }
+.ctl-who { font-weight:700; min-width:14ch; } .ctl-who b { color:var(--accent); }
+.ctl button.act { padding:.5rem 1rem; border-radius:99px; font-weight:700; } .ctl button.act:disabled { opacity:.4; cursor:not-allowed; }
+.ctl .note.bad { color:var(--bad); } .ctl .note.ok { color:var(--ok); }
+.lanes { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:.8rem; }
+.lane { background:var(--panel2); border:2px solid transparent; border-radius:8px; padding:.6rem .7rem; }
+.lane.sel, .card.sel { border-color:var(--accent); box-shadow:0 0 14px rgba(124,92,255,.45); }
+.lane h3 { margin:0 0 .4rem; display:flex; justify-content:space-between; align-items:baseline; cursor:pointer; font-size:.95rem; } .lane h3 em { font-style:normal; color:var(--accent); font-size:.7rem; }
+.lane .now { font-size:.78rem; color:var(--muted); margin-bottom:.4rem; }
+.lane ul { list-style:none; margin:0; padding:0; max-height:230px; overflow:auto; font-size:.74rem; } .lane li { padding:.25rem 0; border-bottom:1px solid #1d2733; } .lane li time { color:var(--muted); margin-right:.4rem; }
+.lane li.new { animation:flash 1.2s ease-out; } @keyframes flash { from { background:rgba(124,92,255,.35) } to { background:transparent } }
+.card { cursor:pointer; }
+body.fs .lane ul { font-size:.95rem; max-height:none; }
+
 /* simulator + passport + owner */
 .page { max-width:1200px; margin:0 auto; padding:1rem; }
 .badges { display:grid; grid-template-columns:repeat(auto-fit,minmax(620px,1fr)); gap:1.2rem; }

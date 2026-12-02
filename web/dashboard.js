@@ -12,6 +12,9 @@ const cards = new Map();
 const lit = new Map();
 const glow = new Map();
 let refreshTimer = null;
+const lanes = new Map();   // agent id -> { root, ul, now }
+const laneLog = new Map(); // agent id -> number of entries kept
+let selected = null;
 
 // ---------------------------------------------------------------- data
 
@@ -66,6 +69,72 @@ function connectAppSync(cfg) {
   ws.onclose = ws.onerror = () => { $('conn').classList.remove('on'); setTimeout(() => connectAppSync(cfg), 3000); };
 }
 
+// ---------------------------------------------------------------- per-badge action lanes
+
+// What each badge did, in order. Social events show in both badges' lanes.
+const LANE_KINDS = new Set(['awakened', 'interaction', 'discovered', 'introduced', 'friendship_established', 'compliment', 'quest_proposed', 'quest_decision', 'quest_progress', 'item_granted', 'item_equipped', 'achievement_unlocked', 'activity_started', 'exchange_proposed', 'inference_denied', 'device_reset', 'tool_invoked', 'command_queued', 'command_acked']);
+function laneText(ev) {
+  const k = ev.kind;
+  if (k === 'tool_invoked') return `tool ${ev.data.tool} ${ev.data.ok ? '✓' : '✗'} ${ev.data.latency_ms}ms`;
+  if (k === 'command_queued') return `→ badge: ${ev.data.actions.join('+')}`;
+  if (k === 'command_acked') return `badge executed ${ev.data.actions.join('+')} (${ev.data.latency_ms}ms)`;
+  return fmt[k] ? fmt[k](ev) : k;
+}
+function logForBadges(ev, quiet) {
+  if (!LANE_KINDS.has(ev.kind)) return;
+  const text = laneText(ev);
+  for (const id of new Set([ev.agent_id, ev.other].filter(Boolean))) laneAdd(id, ev, text, quiet);
+}
+function ensureLane(c) {
+  let l = lanes.get(c.agent_id);
+  if (!l) {
+    const root = el('div', 'lane'); const h = el('h3'); const name = el('span'); const serial = el('em'); h.append(name, serial);
+    const now = el('div', 'now'); const ul = el('ul');
+    root.append(h, now, ul); h.onclick = () => select(c.agent_id);
+    $('lanes').append(root);
+    l = { root, name, serial, now, ul }; lanes.set(c.agent_id, l);
+  }
+  return l;
+}
+function updateLane(c) {
+  const l = lanes.get(c.agent_id); if (!l) return;
+  l.name.textContent = c.name; l.serial.textContent = c.serial_number;
+  const a = c.activity;
+  l.now.textContent = a ? `now: ${a.activity.replaceAll('_', ' ')}` : 'now: waking up';
+  l.root.classList.toggle('sel', c.agent_id === selected);
+}
+function laneAdd(id, ev, text, quiet) {
+  let l = lanes.get(id);
+  if (!l) { const c = state && state.creatures.find((x) => x.agent_id === id); if (!c) return; l = ensureLane(c); }
+  const li = el('li', quiet ? '' : 'new'); li.append(el('time', null, time(ev.ts)), el('span', null, text));
+  if (ev.kind !== 'tool_invoked' && ev.kind !== 'command_queued' && ev.kind !== 'command_acked') li.append(sourceChip(ev.source));
+  l.ul.prepend(li);
+  while (l.ul.children.length > 40) l.ul.lastChild.remove();
+}
+
+// ---------------------------------------------------------------- choose a badge and send it an interaction
+
+const ACTIONS = [['dance', 'Dance'], ['wave_at_nearby', 'Wave'], ['sleep', 'Sleep'], ['walk', 'Walk'], ['explore', 'Explore'], ['admire_collectible', 'Admire'], ['try_on_accessory', 'Try on']];
+function select(id) { selected = id; renderControls(); for (const [cid, c] of cards) c.root.classList.toggle('sel', cid === id); for (const [lid, l] of lanes) l.root.classList.toggle('sel', lid === id); }
+let ctlFor;
+function renderControls() {
+  if (ctlFor === selected && $('ctl-btns').children.length) return; // keep the buttons stable between refreshes
+  ctlFor = selected;
+  const known = new Set(getCatalog().activities.map((a) => a.id));
+  $('ctl-who').replaceChildren(document.createTextNode(selected ? 'Send to ' : 'Select a badge'), ...(selected ? [Object.assign(el('b'), { textContent: nm(selected) })] : []));
+  $('ctl-btns').replaceChildren(...ACTIONS.filter(([id]) => known.has(id)).map(([id, label]) => {
+    const b = el('button', 'act', label); b.disabled = !selected; b.onclick = () => interact(id, label); return b;
+  }));
+}
+async function interact(activity, label) {
+  const msg = $('ctl-msg'); const who = selected; if (!who) return;
+  if (!tok()) { msg.className = 'note bad'; msg.textContent = 'Enter the presenter token first (press P).'; return; }
+  msg.className = 'note'; msg.textContent = '…';
+  const r = await admin(`/devices/${who}/activity`, 'POST', { activity });
+  if (r.ok) { msg.className = 'note ok'; msg.textContent = `✓ ${nm(who)}: ${label.toLowerCase()}`; scheduleRefresh(); }
+  else { msg.className = 'note bad'; msg.textContent = r.status === 401 ? 'Wrong or missing presenter token (press P).' : `✗ ${(r.body && (r.body.error || r.body.message)) || r.status}`; }
+}
+
 // ---------------------------------------------------------------- rendering
 
 function renderCounters() {
@@ -83,6 +152,9 @@ function renderCreatures() {
   const ids = new Set(awake.map((c) => c.agent_id));
   box.querySelectorAll('p.note').forEach((n) => n.remove());
   for (const [id, c] of cards) if (!ids.has(id)) { c.root.remove(); cards.delete(id); }
+  for (const [id, l] of lanes) if (!ids.has(id)) { l.root.remove(); lanes.delete(id); }
+  if (!selected || !ids.has(selected)) selected = awake.length ? awake[0].agent_id : null;
+  renderControls();
   for (const c of awake) {
     let card = cards.get(c.agent_id);
     if (!card) {
@@ -91,6 +163,7 @@ function renderCreatures() {
       const h = el('h3'); const name = el('span'); const serial = el('em'); h.append(name, serial);
       const meta = el('div', 'meta'); const act = el('div', 'activity'); const chips = el('div', 'chips');
       root.append(canvas, h, meta, act, chips);
+      root.onclick = () => select(c.agent_id);
       box.append(root);
       card = { root, canvas, name, serial, meta, act, chips, data: c };
       cards.set(c.agent_id, card);
@@ -103,6 +176,8 @@ function renderCreatures() {
     if (a) { card.act.append(sourceChip(a.source)); if (a.speech) card.act.append(el('div', 'meta', `“${a.speech}”`)); }
     card.chips.replaceChildren(...Object.values(c.equipped).map((id) => { const it = getCatalog().itemById[id]; const s = el('span', it && it.tags.includes('genesis') ? 'genesis' : '', it ? it.name : id); return s; }));
     card.root.classList.toggle('glow', (glow.get(c.agent_id) || 0) > Date.now());
+    card.root.classList.toggle('sel', c.agent_id === selected);
+    ensureLane(c); updateLane(c);
   }
   if (!awake.length) box.replaceChildren(el('p', 'note', 'No creature has awakened yet. Open the Presenter panel (P) to register badges, or run the demo.'));
 }
@@ -194,6 +269,7 @@ function push(list, li, max = 60) { list.prepend(li); while (list.children.lengt
 function addEvent(ev, quiet) {
   const k = ev.kind;
   markLit(k);
+  logForBadges(ev, quiet);
   if (k === 'tool_invoked') {
     const li = el('li'); li.append(el('time', null, time(ev.ts)), el('b', null, `${nm(ev.agent_id)}.${ev.data.tool}`), el('span', ev.data.ok ? 'ok' : 'bad', ev.data.ok ? '  ✓ ' : '  ✗ '), el('span', null, `${ev.data.latency_ms}ms  ${ev.data.summary || ''}`.slice(0, 160)));
     return push($('toolfeed'), li);

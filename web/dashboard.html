@@ -23,6 +23,11 @@
 <main class="grid">
   <section class="panel creatures"><h2>Activated Strandlings</h2><div id="creatures" class="cards"></div></section>
   <section class="panel graph"><h2>Friendship graph</h2><canvas id="graph" width="520" height="360"></canvas><div id="quests" class="quests"></div></section>
+  <section class="panel lanes-panel">
+    <h2>Badge actions <small>every action, per badge · click a badge to select it</small></h2>
+    <div class="ctl"><span id="ctl-who" class="ctl-who">Select a badge</span><div id="ctl-btns" class="row"></div><span id="ctl-msg" class="note"></span></div>
+    <div id="lanes" class="lanes"></div>
+  </section>
   <section class="panel feed"><h2>Live interactions</h2><ul id="feed" class="list"></ul></section>
   <section class="panel tools-panel"><h2>Agent tool invocations <small>Strands</small></h2><ul id="toolfeed" class="list mono"></ul></section>
   <section class="panel hw"><h2>Hardware command execution</h2><ul id="hwfeed" class="list mono"></ul></section>

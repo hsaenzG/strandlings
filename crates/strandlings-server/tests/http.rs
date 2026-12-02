@@ -7,6 +7,7 @@ use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use strandlings_agent::ManualClock;
+use strandlings_core::model::Source;
 use strandlings_server::state::{AppState, Config};
 use strandlings_server::{api, build_state};
 use tower::ServiceExt;
@@ -445,4 +446,26 @@ async fn an_outfit_can_be_taken_off_from_the_badge_and_the_owner_app_and_a_human
     a.owner("byte-001", &ot, Method::POST, "/equip", Some(json!({"item_id": "genesis-crown"}))).await;
     let (s, _) = a.owner("byte-001", &ot, Method::POST, "/unequip", Some(json!({"slot": "head"}))).await;
     assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_presenter_can_tell_one_creature_to_dance_wave_or_sleep() {
+    let a = app();
+    a.register("byte-001", "curious").await;
+    assert!(!a.admin(Method::POST, "/devices/byte-001/activity", Some(json!({"activity": "dance"}))).await.0.is_success(), "needs an awakened creature");
+    assert_eq!(a.admin(Method::POST, "/devices/byte-001/activate", None).await.0, StatusCode::OK);
+    for act in ["dance", "wave_at_nearby", "sleep"] {
+        let (s, v) = a.admin(Method::POST, "/devices/byte-001/activity", Some(json!({"activity": act}))).await;
+        assert_eq!(s, StatusCode::OK, "{act}: {v}");
+        let cur = a.st.game.lock().get("byte-001").unwrap().activity.clone().unwrap();
+        assert_eq!((cur.activity.as_str(), cur.source), (act, Source::Presenter));
+    }
+    let (s, _) = a.admin(Method::POST, "/devices/byte-001/activity", Some(json!({"activity": "moonwalk"}))).await;
+    assert!(s.is_client_error(), "unknown activities are rejected");
+    // without the presenter token nothing happens
+    let (s, _, _) = a.req(Method::POST, "/api/admin/devices/byte-001/activity", &[], Some(json!({"activity": "dance"}))).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (_, audit) = a.admin(Method::GET, "/audit", None).await;
+    let actions: Vec<&str> = audit["audit"].as_array().unwrap().iter().map(|e| e["action"].as_str().unwrap()).collect();
+    assert!(actions.contains(&"start_activity"), "{actions:?}");
 }
